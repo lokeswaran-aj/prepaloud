@@ -1,0 +1,81 @@
+locals {
+  required_apis = toset([
+    "run.googleapis.com",
+    "artifactregistry.googleapis.com",
+    "sqladmin.googleapis.com",
+    "secretmanager.googleapis.com",
+    "iam.googleapis.com",
+    "storage.googleapis.com",
+  ])
+}
+
+resource "google_project_service" "apis" {
+  for_each           = local.required_apis
+  project            = var.project_id
+  service            = each.value
+  disable_on_destroy = false
+}
+
+module "artifact_registry" {
+  source     = "../../modules/artifact_registry"
+  project_id = var.project_id
+  region     = var.region
+
+  depends_on = [google_project_service.apis]
+}
+
+module "database" {
+  source              = "../../modules/database"
+  project_id          = var.project_id
+  region              = var.region
+  environment         = var.environment
+  tier                = var.db_tier
+  deletion_protection = var.db_deletion_protection
+
+  depends_on = [google_project_service.apis]
+}
+
+module "storage" {
+  source      = "../../modules/storage"
+  project_id  = var.project_id
+  region      = var.region
+  environment = var.environment
+
+  depends_on = [google_project_service.apis]
+}
+
+module "web" {
+  source                    = "../../modules/web"
+  project_id                = var.project_id
+  region                    = var.region
+  environment               = var.environment
+  web_image                 = var.web_image
+  migrator_image            = var.migrator_image
+  app_url                   = "https://${var.domain}"
+  cloud_sql_connection_name = module.database.connection_name
+  database_url_secret_id    = module.database.database_url_secret_id
+  database_url_secret_name  = module.database.database_url_secret_name
+  storage_bucket_name       = module.storage.bucket_name
+  min_instance_count        = var.min_instance_count
+  max_instance_count        = var.max_instance_count
+
+  depends_on = [
+    google_project_service.apis,
+    module.database,
+    module.storage,
+  ]
+}
+
+module "domain" {
+  source                = "../../modules/domain"
+  project_id            = var.project_id
+  region                = var.region
+  service_name          = module.web.service_name
+  domain                = var.domain
+  enable_domain_mapping = var.enable_domain_mapping
+  enable_cloudflare_dns = var.enable_cloudflare_dns
+  cloudflare_zone_id    = var.cloudflare_zone_id
+  cloudflare_proxied    = var.cloudflare_proxied
+
+  depends_on = [module.web]
+}
