@@ -1,0 +1,15 @@
+.git
+.gitignore
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+web/.next
+web/out
+web/.data
+infra
+docs
+*.md
+docker-compose.yml
