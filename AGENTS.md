@@ -7,7 +7,7 @@ Voice AI mock interview platform.
 - `web/` — Next.js App Router application (landing page, dashboard, interview UI, and main backend). Uses `app/` directly (no `src/` directory), HeroUI v3, Tailwind CSS v4, Zod, and Drizzle ORM (`web/db/` + `web/drizzle/`).
 - `docker-compose.yml` — local PostgreSQL 17 database service.
 - `agent/` *(planned)* — Python Voice AI worker (LiveKit Agents / Pipecat) managed with `uv`.
-- `infra/` *(planned)* — Terraform configuration for GCP.
+- `infra/` — Terraform IaC (`infra/terraform/`) for GCP (Cloud Run, Cloud SQL Postgres 17, Artifact Registry, Secret Manager, GCS) and Cloudflare DNS (`prepaloud.com`).
 
 ## Common Commands (run from repo root)
 

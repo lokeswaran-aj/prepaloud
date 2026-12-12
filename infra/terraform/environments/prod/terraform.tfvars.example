@@ -1,0 +1,20 @@
+project_id = "your-gcp-project-id"
+region     = "us-central1"
+domain     = "prepaloud.com"
+
+# Step 1 (initial bootstrap): leave web_image as default or set after pushing your first image:
+# web_image      = "us-central1-docker.pkg.dev/your-gcp-project-id/prepaloud/web:latest"
+# migrator_image = "us-central1-docker.pkg.dev/your-gcp-project-id/prepaloud/migrator:latest"
+
+# Cost-friendly defaults for early waitlist launch
+db_tier            = "db-f1-micro"
+min_instance_count = 0
+max_instance_count = 10
+
+# Step 2 (custom domain on Cloudflare):
+# 1. Verify prepaloud.com in Google Search Console (TXT record in Cloudflare)
+# 2. Set enable_domain_mapping = true (and optionally enable_cloudflare_dns = true)
+enable_domain_mapping = false
+enable_cloudflare_dns = false
+cloudflare_zone_id    = ""
+cloudflare_proxied    = false

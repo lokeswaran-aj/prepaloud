@@ -1,0 +1,41 @@
+output "artifact_registry_url" {
+  description = "Docker image repository URL in GCP Artifact Registry."
+  value       = module.artifact_registry.repository_url
+}
+
+output "web_service_url" {
+  description = "Default Cloud Run HTTPS URL."
+  value       = module.web.service_url
+}
+
+output "web_service_name" {
+  value = module.web.service_name
+}
+
+output "migrate_job_name" {
+  description = "Cloud Run Job name for running Drizzle SQL migrations."
+  value       = module.web.migrate_job_name
+}
+
+output "cloud_sql_connection_name" {
+  description = "Cloud SQL connection name (for Cloud SQL Auth Proxy or future agent worker)."
+  value       = module.database.connection_name
+}
+
+output "database_url_secret_id" {
+  value = module.database.database_url_secret_id
+}
+
+output "media_bucket_name" {
+  value = module.storage.bucket_name
+}
+
+output "apex_dns_records" {
+  description = "DNS records reported by Cloud Run for prepaloud.com."
+  value       = module.domain.apex_dns_records
+}
+
+output "www_dns_records" {
+  description = "DNS records reported by Cloud Run for www.prepaloud.com."
+  value       = module.domain.www_dns_records
+}

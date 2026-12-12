@@ -1,0 +1,82 @@
+variable "project_id" {
+  description = "GCP Project ID to deploy PrepAloud into."
+  type        = string
+}
+
+variable "region" {
+  description = "Primary GCP region (must support Cloud Run Domain Mapping, e.g. us-central1, us-east1, europe-west1, asia-southeast1)."
+  type        = string
+  default     = "us-central1"
+}
+
+variable "environment" {
+  description = "Deployment environment label."
+  type        = string
+  default     = "prod"
+}
+
+variable "domain" {
+  description = "Custom apex domain hosted on Cloudflare."
+  type        = string
+  default     = "prepaloud.com"
+}
+
+variable "web_image" {
+  description = "Container image URI for the Next.js web service. Start with the placeholder for initial bootstrap, then switch to your Artifact Registry image."
+  type        = string
+  default     = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
+variable "migrator_image" {
+  description = "Optional container image URI built from the migrator target in web/Dockerfile for the Drizzle migration Cloud Run Job."
+  type        = string
+  default     = ""
+}
+
+variable "db_tier" {
+  description = "Cloud SQL PostgreSQL tier (db-f1-micro for low-cost early launch; upgrade to db-custom-1-3840+ for scale)."
+  type        = string
+  default     = "db-f1-micro"
+}
+
+variable "db_deletion_protection" {
+  description = "Protect Cloud SQL instance from accidental deletion."
+  type        = bool
+  default     = true
+}
+
+variable "min_instance_count" {
+  description = "Minimum Cloud Run web instances (0 scales to zero when idle)."
+  type        = number
+  default     = 0
+}
+
+variable "max_instance_count" {
+  description = "Maximum Cloud Run web instances."
+  type        = number
+  default     = 10
+}
+
+variable "enable_domain_mapping" {
+  description = "Set true after verifying prepaloud.com ownership in Google Search Console."
+  type        = bool
+  default     = false
+}
+
+variable "enable_cloudflare_dns" {
+  description = "Set true (with CLOUDFLARE_API_TOKEN exported and cloudflare_zone_id set) to let Terraform manage Cloudflare DNS records."
+  type        = bool
+  default     = false
+}
+
+variable "cloudflare_zone_id" {
+  description = "Cloudflare Zone ID for prepaloud.com."
+  type        = string
+  default     = ""
+}
+
+variable "cloudflare_proxied" {
+  description = "Proxy DNS through Cloudflare. Keep false until Cloud Run finishes issuing its TLS cert, then optionally set true with SSL mode = Full (strict)."
+  type        = bool
+  default     = false
+}

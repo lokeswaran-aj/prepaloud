@@ -1,0 +1,249 @@
+variable "project_id" {
+  description = "GCP project ID."
+  type        = string
+}
+
+variable "region" {
+  description = "GCP region for Cloud Run."
+  type        = string
+}
+
+variable "environment" {
+  description = "Environment name (e.g. prod, dev)."
+  type        = string
+}
+
+variable "web_image" {
+  description = "Full container image URI for the Next.js web service."
+  type        = string
+}
+
+variable "migrator_image" {
+  description = "Optional container image URI built from the migrator Dockerfile target for running Drizzle migrations."
+  type        = string
+  default     = ""
+}
+
+variable "app_url" {
+  description = "Public URL for NEXT_PUBLIC_APP_URL (e.g. https://prepaloud.com)."
+  type        = string
+}
+
+variable "cloud_sql_connection_name" {
+  description = "Cloud SQL instance connection name."
+  type        = string
+}
+
+variable "database_url_secret_id" {
+  description = "Secret Manager secret_id for DATABASE_URL."
+  type        = string
+}
+
+variable "database_url_secret_name" {
+  description = "Full Secret Manager resource ID for IAM binding."
+  type        = string
+}
+
+variable "storage_bucket_name" {
+  description = "Private GCS bucket name for application media."
+  type        = string
+}
+
+variable "min_instance_count" {
+  description = "Minimum Cloud Run instances (0 scales to zero when idle)."
+  type        = number
+  default     = 0
+}
+
+variable "max_instance_count" {
+  description = "Maximum Cloud Run instances."
+  type        = number
+  default     = 10
+}
+
+# Dedicated least-privilege Service Account for the web app & migration job
+resource "google_service_account" "web" {
+  project      = var.project_id
+  account_id   = "prepaloud-web-${var.environment}"
+  display_name = "PrepAloud Web (${var.environment})"
+}
+
+resource "google_project_iam_member" "cloudsql_client" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = "serviceAccount:${google_service_account.web.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "database_url_access" {
+  project   = var.project_id
+  secret_id = var.database_url_secret_name
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
+resource "google_storage_bucket_iam_member" "media_access" {
+  bucket = var.storage_bucket_name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.web.email}"
+}
+
+resource "google_cloud_run_v2_service" "web" {
+  project             = var.project_id
+  name                = "prepaloud-web-${var.environment}"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+
+  template {
+    service_account = google_service_account.web.email
+
+    scaling {
+      min_instance_count = var.min_instance_count
+      max_instance_count = var.max_instance_count
+    }
+
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [var.cloud_sql_connection_name]
+      }
+    }
+
+    containers {
+      image = var.web_image
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+
+      env {
+        name  = "NEXT_PUBLIC_APP_URL"
+        value = var.app_url
+      }
+
+      env {
+        name = "DATABASE_URL"
+        value_source {
+          secret_key_ref {
+            secret  = var.database_url_secret_id
+            version = "latest"
+          }
+        }
+      }
+
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
+      }
+
+      startup_probe {
+        http_get {
+          path = "/api/health"
+        }
+        initial_delay_seconds = 3
+        period_seconds        = 5
+        failure_threshold     = 10
+      }
+
+      liveness_probe {
+        http_get {
+          path = "/api/health"
+        }
+        period_seconds    = 30
+        failure_threshold = 3
+      }
+    }
+  }
+
+  traffic {
+    type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
+    percent = 100
+  }
+
+  depends_on = [
+    google_project_iam_member.cloudsql_client,
+    google_secret_manager_secret_iam_member.database_url_access,
+  ]
+}
+
+# Allow public HTTPS traffic to the Next.js landing page & waitlist API
+resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
+  project  = google_cloud_run_v2_service.web.project
+  location = google_cloud_run_v2_service.web.location
+  name     = google_cloud_run_v2_service.web.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+# Optional Cloud Run Job for running `pnpm db:migrate` cleanly inside GCP
+resource "google_cloud_run_v2_job" "db_migrate" {
+  count               = var.migrator_image != "" ? 1 : 0
+  project             = var.project_id
+  name                = "prepaloud-db-migrate-${var.environment}"
+  location            = var.region
+  deletion_protection = false
+
+  template {
+    template {
+      service_account = google_service_account.web.email
+      max_retries     = 1
+
+      volumes {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [var.cloud_sql_connection_name]
+        }
+      }
+
+      containers {
+        image = var.migrator_image
+
+        env {
+          name = "DATABASE_URL"
+          value_source {
+            secret_key_ref {
+              secret  = var.database_url_secret_id
+              version = "latest"
+            }
+          }
+        }
+
+        volume_mounts {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_iam_member.cloudsql_client,
+    google_secret_manager_secret_iam_member.database_url_access,
+  ]
+}
+
+output "service_name" {
+  value = google_cloud_run_v2_service.web.name
+}
+
+output "service_url" {
+  description = "Default *.run.app URL for the web service."
+  value       = google_cloud_run_v2_service.web.uri
+}
+
+output "service_account_email" {
+  value = google_service_account.web.email
+}
+
+output "migrate_job_name" {
+  value = length(google_cloud_run_v2_job.db_migrate) > 0 ? google_cloud_run_v2_job.db_migrate[0].name : null
+}
