@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { clientEnv } from "@/lib/env";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -14,15 +15,26 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500"],
 });
 
+const siteTitle = "PrepAloud — Practice Interviews Out Loud";
+const siteDescription =
+  "Practice technical and behavioral interviews in a live voice call with an AI interviewer. Join the waitlist for early access.";
+
 export const metadata: Metadata = {
-  title: "PrepAloud — Practice Interviews Out Loud",
-  description:
-    "Practice technical and behavioral interviews in a live voice call with an AI interviewer. Join the waitlist for early access.",
+  metadataBase: new URL(clientEnv.NEXT_PUBLIC_APP_URL),
+  title: siteTitle,
+  description: siteDescription,
   openGraph: {
-    title: "PrepAloud — Practice Interviews Out Loud",
-    description:
-      "Practice technical and behavioral interviews in a live voice call with an AI interviewer. Join the waitlist for early access.",
+    title: siteTitle,
+    description: siteDescription,
+    url: "/",
+    siteName: "PrepAloud",
+    locale: "en_US",
     type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: siteTitle,
+    description: siteDescription,
   },
 };
 
