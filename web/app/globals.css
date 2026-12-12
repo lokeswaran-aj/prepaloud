@@ -1,0 +1,67 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+:root {
+  --canvas: #fffcfa;
+  --surface: #ffffff;
+  --ink: #16111d;
+  --ink-muted: #5d556b;
+  --rule: #ece7f0;
+  --brand-coral: #ff6b3d;
+  --brand-rose: #f43f5e;
+  --brand-violet: #8b5cf6;
+  --brand-soft: #fff1f3;
+  --danger-ink: #e11d48;
+}
+
+@theme inline {
+  --font-sans: var(--font-jakarta);
+  --font-mono: var(--font-jetbrains);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-rule: var(--rule);
+  --color-brand-coral: var(--brand-coral);
+  --color-brand-rose: var(--brand-rose);
+  --color-brand-violet: var(--brand-violet);
+  --color-brand-soft: var(--brand-soft);
+  --color-danger-ink: var(--danger-ink);
+}
+
+body {
+  background-color: var(--canvas);
+  color: var(--ink);
+  caret-color: var(--brand-rose);
+}
+
+::selection {
+  background-color: color-mix(in oklab, var(--brand-rose) 18%, transparent);
+  color: var(--ink);
+}
+
+.hero-canvas-bg {
+  background-color: var(--canvas);
+  background-image:
+    radial-gradient(
+      ellipse 55% 44% at 24% 0%,
+      rgba(255, 118, 66, 0.13),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 55% 46% at 78% 2%,
+      rgba(139, 92, 246, 0.11),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 60% 38% at 50% 62%,
+      rgba(244, 63, 94, 0.065),
+      transparent 74%
+    ),
+    radial-gradient(
+      circle at 1px 1px,
+      rgba(22, 17, 29, 0.045) 1px,
+      transparent 0
+    );
+  background-size: 100% 100%, 100% 100%, 100% 100%, 24px 24px;
+}
