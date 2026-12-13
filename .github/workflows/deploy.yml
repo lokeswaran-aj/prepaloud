@@ -1,0 +1,189 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+    inputs:
+      run_migrations:
+        description: "Drizzle database migration behavior"
+        required: true
+        type: choice
+        default: auto
+        options:
+          - auto
+          - always
+          - skip
+
+permissions:
+  contents: read
+
+jobs:
+  prechecks:
+    name: Pre-deploy checks
+    uses: ./.github/workflows/ci.yml
+    with:
+      run_infra: false
+
+  deploy:
+    name: Deploy to Cloud Run (prod)
+    needs: prechecks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    # Keep at most one active deploy and one pending approval on main:
+    # if multiple PRs merge before you approve, older waiting runs are
+    # superseded automatically while an active rollout is never interrupted.
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Authenticate to Google Cloud (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Setup gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Configure Docker auth for Artifact Registry
+        run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      - name: Detect pending Drizzle migrations since last live deploy
+        id: migrations
+        env:
+          MODE: ${{ inputs.run_migrations || 'auto' }}
+        run: |
+          CURRENT_IMAGE=$(gcloud run services describe "${{ vars.CLOUD_RUN_SERVICE }}" \
+            --region="${{ vars.GCP_REGION }}" \
+            --format='value(spec.template.spec.containers[0].image)')
+          LAST_SHA="${CURRENT_IMAGE##*:}"
+          echo "last_sha=${LAST_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Currently deployed image: ${CURRENT_IMAGE} (tag: ${LAST_SHA})"
+
+          if [ "${MODE}" = "always" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "reason=manual override (always)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${MODE}" = "skip" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "reason=manual override (skip)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git cat-file -e "${LAST_SHA}^{commit}" 2>/dev/null; then
+            if git diff --quiet "${LAST_SHA}" "${GITHUB_SHA}" -- web/drizzle/; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "reason=no changes under web/drizzle/ since ${LAST_SHA:0:7}" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              echo "reason=web/drizzle/ changed since ${LAST_SHA:0:7}" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "reason=current Cloud Run tag (${LAST_SHA}) is not a commit SHA; running idempotent migrations" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          target: runner
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            NEXT_PUBLIC_APP_URL=${{ vars.APP_URL }}
+          tags: |
+            ${{ vars.ARTIFACT_REGISTRY_REPO }}/web:${{ github.sha }}
+            ${{ vars.ARTIFACT_REGISTRY_REPO }}/web:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Build and push migrator image
+        if: steps.migrations.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          target: migrator
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ vars.ARTIFACT_REGISTRY_REPO }}/migrator:${{ github.sha }}
+            ${{ vars.ARTIFACT_REGISTRY_REPO }}/migrator:latest
+          cache-from: type=gha,scope=migrator
+          cache-to: type=gha,mode=max,scope=migrator
+
+      - name: Run Drizzle database migrations (Cloud Run Job)
+        if: steps.migrations.outputs.run == 'true'
+        run: |
+          gcloud run jobs update "${{ vars.CLOUD_RUN_MIGRATE_JOB }}" \
+            --region="${{ vars.GCP_REGION }}" \
+            --image="${{ vars.ARTIFACT_REGISTRY_REPO }}/migrator:${{ github.sha }}"
+          gcloud run jobs execute "${{ vars.CLOUD_RUN_MIGRATE_JOB }}" \
+            --region="${{ vars.GCP_REGION }}" \
+            --wait
+
+      - name: Deploy web service to Cloud Run
+        run: |
+          gcloud run services update "${{ vars.CLOUD_RUN_SERVICE }}" \
+            --region="${{ vars.GCP_REGION }}" \
+            --image="${{ vars.ARTIFACT_REGISTRY_REPO }}/web:${{ github.sha }}"
+
+      - name: Verify live deployment
+        run: |
+          for i in 1 2 3 4 5; do
+            HEALTH=$(curl -sf "${{ vars.APP_URL }}/api/health" || true)
+            HOME_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" "${{ vars.APP_URL }}/" || true)
+            if [ "${HOME_STATUS}" = "200" ] && echo "${HEALTH}" | grep -q '"status":"ok"'; then
+              echo "Smoke test passed: / -> ${HOME_STATUS}, /api/health -> ${HEALTH}"
+              exit 0
+            fi
+            echo "Attempt ${i} not ready yet (home=${HOME_STATUS}, health=${HEALTH}); retrying..."
+            sleep 3
+          done
+          echo "Smoke test failed after retries"
+          exit 1
+
+      - name: Write deployment summary
+        if: always()
+        run: |
+          REVISION=$(gcloud run services describe "${{ vars.CLOUD_RUN_SERVICE }}" \
+            --region="${{ vars.GCP_REGION }}" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo "unknown")
+          {
+            echo "### Production Deployment"
+            echo "- **URL**: ${{ vars.APP_URL }}"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+            echo "- **Image**: \`${{ vars.ARTIFACT_REGISTRY_REPO }}/web:${GITHUB_SHA}\`"
+            echo "- **Revision**: \`${REVISION}\`"
+            echo "- **Migrations**: \`${{ steps.migrations.outputs.run }}\` (${{ steps.migrations.outputs.reason }})"
+          } >> "$GITHUB_STEP_SUMMARY"
