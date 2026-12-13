@@ -18,3 +18,7 @@ enable_domain_mapping = false
 enable_cloudflare_dns = false
 cloudflare_zone_id    = ""
 cloudflare_proxied    = false
+
+# Optional: PostHog analytics (also pass as Docker --build-arg when building the web image)
+# posthog_project_token = "phc_your_project_token"
+# posthog_host          = "https://us.i.posthog.com"

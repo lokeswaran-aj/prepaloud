@@ -54,6 +54,8 @@ module "web" {
   web_image                 = var.web_image
   migrator_image            = var.migrator_image
   app_url                   = "https://${var.domain}"
+  posthog_project_token     = var.posthog_project_token
+  posthog_host              = var.posthog_host
   cloud_sql_connection_name = module.database.connection_name
   database_url_secret_id    = module.database.database_url_secret_id
   database_url_secret_name  = module.database.database_url_secret_name

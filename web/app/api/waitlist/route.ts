@@ -1,10 +1,17 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { createRequestLogger } from "@/lib/logger";
+import {
+  captureServerEvent,
+  captureServerException,
+  extractPostHogRequestContext,
+  flushPostHogServer,
+} from "@/lib/posthog-server";
 import { addToWaitlist, waitlistSubmissionSchema } from "@/lib/waitlist";
 
 export async function POST(request: Request) {
   const startedAt = Date.now();
   const log = createRequestLogger(request);
+  const posthogContext = extractPostHogRequestContext(request.headers);
   let body: unknown;
 
   try {
@@ -38,7 +45,7 @@ export async function POST(request: Request) {
   const emailDomain = parsed.data.email.split("@")[1] ?? "unknown";
 
   try {
-    const { alreadyJoined } = await addToWaitlist(parsed.data);
+    const { alreadyJoined, record } = await addToWaitlist(parsed.data);
     const status = alreadyJoined ? 200 : 201;
 
     log.info(
@@ -54,6 +61,19 @@ export async function POST(request: Request) {
         durationMs: Date.now() - startedAt,
       },
     );
+
+    captureServerEvent({
+      distinctId: posthogContext.distinctId ?? record.id,
+      sessionId: posthogContext.sessionId,
+      event: "waitlist_submitted",
+      properties: {
+        source: parsed.data.source,
+        already_joined: alreadyJoined,
+        email_domain: emailDomain,
+      },
+      processPersonProfile: false,
+    });
+    after(() => flushPostHogServer());
 
     return NextResponse.json(
       {
@@ -74,6 +94,17 @@ export async function POST(request: Request) {
       durationMs: Date.now() - startedAt,
       error,
     });
+    captureServerException(error, {
+      distinctId: posthogContext.distinctId,
+      sessionId: posthogContext.sessionId,
+      properties: {
+        endpoint: "/api/waitlist",
+        method: "POST",
+        source: parsed.data.source,
+        email_domain: emailDomain,
+      },
+    });
+    after(() => flushPostHogServer());
     return NextResponse.json(
       {
         ok: false,

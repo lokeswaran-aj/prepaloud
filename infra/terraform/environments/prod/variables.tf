@@ -81,6 +81,18 @@ variable "cloudflare_proxied" {
   default     = false
 }
 
+variable "posthog_project_token" {
+  description = "Optional PostHog project token (phc_...) for server-side analytics."
+  type        = string
+  default     = ""
+}
+
+variable "posthog_host" {
+  description = "Optional PostHog ingestion host (https://us.i.posthog.com or https://eu.i.posthog.com)."
+  type        = string
+  default     = ""
+}
+
 variable "github_repository" {
   description = "GitHub repository (owner/repo) permitted to authenticate via Workload Identity Federation."
   type        = string
