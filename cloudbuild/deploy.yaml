@@ -1,4 +1,4 @@
-# Google Cloud Build production deployment pipeline (manually approved on main)
+# Google Cloud Build production deployment pipeline (usable via `gcloud builds submit`)
 options:
   logging: CLOUD_LOGGING_ONLY
 
@@ -39,16 +39,17 @@ steps:
     args:
       - -ceu
       - |
+        TAG="${COMMIT_SHA:-latest}"
         docker build \
           --file web/Dockerfile \
           --target runner \
           --build-arg "NEXT_PUBLIC_APP_URL=${_APP_URL}" \
           --build-arg "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=${_POSTHOG_PROJECT_TOKEN}" \
           --build-arg "NEXT_PUBLIC_POSTHOG_HOST=${_POSTHOG_HOST}" \
-          --tag "${_AR_REPO}/web:${COMMIT_SHA}" \
+          --tag "${_AR_REPO}/web:$${TAG}" \
           --tag "${_AR_REPO}/web:latest" \
           .
-        docker push "${_AR_REPO}/web:${COMMIT_SHA}"
+        docker push "${_AR_REPO}/web:$${TAG}"
         docker push "${_AR_REPO}/web:latest"
 
   - id: detect-migrations
@@ -58,43 +59,38 @@ steps:
     args:
       - -ceu
       - |
-        CURRENT_IMAGE=$(gcloud run services describe "${_SERVICE}" \
+        CURRENT_IMAGE=$$(gcloud run services describe "${_SERVICE}" \
           --region="${_REGION}" \
           --format='value(spec.template.spec.containers[0].image)')
-        LAST_SHA="${CURRENT_IMAGE##*:}"
-        echo "Currently deployed image: ${CURRENT_IMAGE} (tag: ${LAST_SHA})"
+        LAST_SHA="$${CURRENT_IMAGE##*:}"
+        echo "Currently deployed image: $${CURRENT_IMAGE} (tag: $${LAST_SHA})"
 
         if [ "${_RUN_MIGRATIONS}" = "always" ]; then
           echo "true" > /workspace/.run_migrations
-          echo "Migrations: enabled (manual override: always)"
           exit 0
         fi
 
         if [ "${_RUN_MIGRATIONS}" = "skip" ]; then
           echo "false" > /workspace/.run_migrations
-          echo "Migrations: skipped (manual override: skip)"
           exit 0
         fi
 
         if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-          if git rev-parse --is-shallow-repository | grep -qx "true"; then
-            git fetch --unshallow >/dev/null 2>&1 || true
-          fi
-          if git cat-file -e "${LAST_SHA}^{commit}" 2>/dev/null; then
-            if git diff --quiet "${LAST_SHA}" "${COMMIT_SHA}" -- web/drizzle/; then
+          if git cat-file -e "$${LAST_SHA}^{commit}" 2>/dev/null; then
+            if git diff --quiet "$${LAST_SHA}" "${COMMIT_SHA}" -- web/drizzle/; then
               echo "false" > /workspace/.run_migrations
-              echo "Migrations: skipped (no changes under web/drizzle/ since ${LAST_SHA:0:7})"
+              echo "Migrations: skipped (no changes under web/drizzle/ since $${LAST_SHA:0:7})"
               exit 0
             else
               echo "true" > /workspace/.run_migrations
-              echo "Migrations: required (web/drizzle/ changed since ${LAST_SHA:0:7})"
+              echo "Migrations: required (web/drizzle/ changed since $${LAST_SHA:0:7})"
               exit 0
             fi
           fi
         fi
 
         echo "true" > /workspace/.run_migrations
-        echo "Migrations: running idempotent migrate (could not diff against ${LAST_SHA})"
+        echo "Migrations: running idempotent migrate (could not diff against $${LAST_SHA})"
 
   - id: build-and-push-migrator
     name: gcr.io/cloud-builders/docker
@@ -103,17 +99,18 @@ steps:
     args:
       - -ceu
       - |
-        if [ "$(cat /workspace/.run_migrations)" != "true" ]; then
+        if [ "$$(cat /workspace/.run_migrations)" != "true" ]; then
           echo "Skipping migrator image build."
           exit 0
         fi
+        TAG="${COMMIT_SHA:-latest}"
         docker build \
           --file web/Dockerfile \
           --target migrator \
-          --tag "${_AR_REPO}/migrator:${COMMIT_SHA}" \
+          --tag "${_AR_REPO}/migrator:$${TAG}" \
           --tag "${_AR_REPO}/migrator:latest" \
           .
-        docker push "${_AR_REPO}/migrator:${COMMIT_SHA}"
+        docker push "${_AR_REPO}/migrator:$${TAG}"
         docker push "${_AR_REPO}/migrator:latest"
 
   - id: run-migrations
@@ -123,13 +120,14 @@ steps:
     args:
       - -ceu
       - |
-        if [ "$(cat /workspace/.run_migrations)" != "true" ]; then
+        if [ "$$(cat /workspace/.run_migrations)" != "true" ]; then
           echo "Skipping Cloud Run migration job."
           exit 0
         fi
+        TAG="${COMMIT_SHA:-latest}"
         gcloud run jobs update "${_MIGRATE_JOB}" \
           --region="${_REGION}" \
-          --image="${_AR_REPO}/migrator:${COMMIT_SHA}"
+          --image="${_AR_REPO}/migrator:$${TAG}"
         gcloud run jobs execute "${_MIGRATE_JOB}" \
           --region="${_REGION}" \
           --wait
@@ -141,9 +139,10 @@ steps:
     args:
       - -ceu
       - |
+        TAG="${COMMIT_SHA:-latest}"
         gcloud run services update "${_SERVICE}" \
           --region="${_REGION}" \
-          --image="${_AR_REPO}/web:${COMMIT_SHA}"
+          --image="${_AR_REPO}/web:$${TAG}"
 
   - id: smoke-test
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
@@ -153,13 +152,13 @@ steps:
       - -ceu
       - |
         for i in 1 2 3 4 5; do
-          HEALTH=$(curl -sf "${_APP_URL}/api/health" || true)
-          HOME_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" "${_APP_URL}/" || true)
-          if [ "${HOME_STATUS}" = "200" ] && echo "${HEALTH}" | grep -q '"status":"ok"'; then
-            echo "Smoke test passed: / -> ${HOME_STATUS}, /api/health -> ${HEALTH}"
+          HEALTH=$$(curl -sf "${_APP_URL}/api/health" || true)
+          HOME_STATUS=$$(curl -sS -o /dev/null -w "%{http_code}" "${_APP_URL}/" || true)
+          if [ "$${HOME_STATUS}" = "200" ] && echo "$${HEALTH}" | grep -q '"status":"ok"'; then
+            echo "Smoke test passed: / -> $${HOME_STATUS}, /api/health -> $${HEALTH}"
             exit 0
           fi
-          echo "Attempt ${i} not ready yet (home=${HOME_STATUS}, health=${HEALTH}); retrying..."
+          echo "Attempt $${i} not ready yet (home=$${HOME_STATUS}, health=$${HEALTH}); retrying..."
           sleep 3
         done
         echo "Smoke test failed after retries"

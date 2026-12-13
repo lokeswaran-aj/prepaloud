@@ -19,7 +19,7 @@ variable "github_repository" {
 }
 
 variable "github_connection_id" {
-  description = "Optional Cloud Build 2nd-gen GitHub connection ID in this region (e.g. prepaloud-github). When set, Terraform creates the repository link and CI/CD triggers."
+  description = "Optional Cloud Build 2nd-gen GitHub connection ID (kept for future SHA-1 repos; SHA-256 repos use the webhook triggers below)."
   type        = string
   default     = ""
 }
@@ -70,7 +70,7 @@ data "google_project" "current" {
   project_id = var.project_id
 }
 
-# Required by Cloud Build 2nd-gen GitHub connections to store the GitHub OAuth token in Secret Manager
+# Required by Cloud Build to read webhook secrets and manage 2nd-gen GitHub tokens
 resource "google_project_iam_member" "cloudbuild_p4sa_secret_admin" {
   project = var.project_id
   role    = "roles/secretmanager.admin"
@@ -113,69 +113,144 @@ resource "google_service_account_iam_member" "cloudbuild_act_as_web" {
   member             = "serviceAccount:${google_service_account.cloudbuild.email}"
 }
 
-locals {
-  enable_triggers = var.github_connection_id != ""
-  repo_slug       = replace(var.github_repository, "/", "-")
+# Webhook secret + restricted API key (Cloud Build API only) so GitHub webhooks can invoke
+# Cloud Build directly without FETCHSOURCE (which does not yet support Git SHA-256 repos).
+resource "random_password" "webhook_secret" {
+  length  = 32
+  special = false
 }
 
-resource "google_cloudbuildv2_repository" "prepaloud" {
-  count             = local.enable_triggers ? 1 : 0
-  project           = var.project_id
-  location          = var.region
-  name              = local.repo_slug
-  parent_connection = "projects/${var.project_id}/locations/${var.region}/connections/${var.github_connection_id}"
-  remote_uri        = "https://github.com/${var.github_repository}.git"
+resource "google_secret_manager_secret" "webhook_secret" {
+  project   = var.project_id
+  secret_id = "prepaloud-cloudbuild-webhook-${var.environment}"
+
+  replication {
+    auto {}
+  }
 }
 
-# Automatic pre-checks on Pull Requests targeting main
+resource "google_secret_manager_secret_version" "webhook_secret" {
+  secret      = google_secret_manager_secret.webhook_secret.id
+  secret_data = random_password.webhook_secret.result
+}
+
+resource "google_apikeys_key" "cloudbuild_webhook" {
+  project      = var.project_id
+  name         = "prepaloud-cloudbuild-webhook-${var.environment}"
+  display_name = "PrepAloud Cloud Build Webhook (${var.environment})"
+
+  restrictions {
+    api_targets {
+      service = "cloudbuild.googleapis.com"
+    }
+  }
+}
+
+# Automatic pre-checks on Pull Requests targeting main (via GitHub pull_request webhook)
 resource "google_cloudbuild_trigger" "ci" {
-  count           = local.enable_triggers ? 1 : 0
   project         = var.project_id
   location        = var.region
   name            = "prepaloud-ci-${var.environment}"
   description     = "Run web lint/typecheck/build and Terraform fmt/validate on PRs to main."
   service_account = google_service_account.cloudbuild.id
-  filename        = "cloudbuild/ci.yaml"
 
-  repository_event_config {
-    repository = google_cloudbuildv2_repository.prepaloud[0].id
-    pull_request {
-      branch          = "^main$"
-      comment_control = "COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY"
+  webhook_config {
+    secret = google_secret_manager_secret_version.webhook_secret.id
+  }
+
+  substitutions = {
+    _PR_ACTION   = "$(body.action)"
+    _BASE_BRANCH = "$(body.pull_request.base.ref)"
+    _HEAD_SHA    = "$(body.pull_request.head.sha)"
+    _CLONE_URL   = "$(body.repository.clone_url)"
+    _APP_URL     = var.app_url
+  }
+
+  filter = "_PR_ACTION in ['opened', 'synchronize', 'reopened'] && _BASE_BRANCH == 'main'"
+
+  build {
+    options {
+      logging = "CLOUD_LOGGING_ONLY"
+    }
+
+    step {
+      id         = "clone"
+      name       = "alpine/git"
+      entrypoint = "sh"
+      args = [
+        "-ceu",
+        <<-EOT
+          git clone "$_CLONE_URL" .
+          git checkout "$_HEAD_SHA"
+          git log -n 1 --oneline
+        EOT
+      ]
+    }
+
+    step {
+      id         = "web-checks"
+      name       = "node:24-alpine"
+      wait_for   = ["clone"]
+      entrypoint = "sh"
+      env = [
+        "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+        "NEXT_PUBLIC_APP_URL=$_APP_URL",
+        "NEXT_TELEMETRY_DISABLED=1",
+      ]
+      args = [
+        "-ceu",
+        <<-EOT
+          corepack enable
+          corepack prepare pnpm@12.29.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+        EOT
+      ]
+    }
+
+    step {
+      id         = "infra-checks"
+      name       = "hashicorp/terraform:1.11"
+      wait_for   = ["clone"]
+      entrypoint = "sh"
+      args = [
+        "-ceu",
+        <<-EOT
+          terraform fmt -check -recursive infra/terraform
+          terraform -chdir=infra/terraform/environments/prod init -backend=false
+          terraform -chdir=infra/terraform/environments/prod validate
+        EOT
+      ]
     }
   }
+
+  depends_on = [
+    google_project_iam_member.cloudbuild_p4sa_secret_admin,
+  ]
 }
 
-# Manually-approved production deploy on push to main
+# Manually-approved production deploy on push to main (via GitHub push webhook)
 resource "google_cloudbuild_trigger" "deploy" {
-  count           = local.enable_triggers ? 1 : 0
   project         = var.project_id
   location        = var.region
   name            = "prepaloud-deploy-${var.environment}"
   description     = "Build, migrate (if needed), and deploy PrepAloud web to Cloud Run after manual approval."
   service_account = google_service_account.cloudbuild.id
-  filename        = "cloudbuild/deploy.yaml"
 
-  included_files = [
-    "web/**",
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "cloudbuild/deploy.yaml",
-  ]
+  webhook_config {
+    secret = google_secret_manager_secret_version.webhook_secret.id
+  }
 
   approval_config {
     approval_required = true
   }
 
-  repository_event_config {
-    repository = google_cloudbuildv2_repository.prepaloud[0].id
-    push {
-      branch = "^main$"
-    }
-  }
-
   substitutions = {
+    _REF                   = "$(body.ref)"
+    _COMMIT_SHA            = "$(body.after)"
+    _CLONE_URL             = "$(body.repository.clone_url)"
     _REGION                = var.region
     _AR_REPO               = var.artifact_registry_url
     _SERVICE               = var.web_service_name
@@ -185,6 +260,208 @@ resource "google_cloudbuild_trigger" "deploy" {
     _POSTHOG_HOST          = var.posthog_host
     _RUN_MIGRATIONS        = "auto"
   }
+
+  filter = "_REF == 'refs/heads/main'"
+
+  build {
+    options {
+      logging = "CLOUD_LOGGING_ONLY"
+    }
+
+    step {
+      id         = "clone"
+      name       = "alpine/git"
+      entrypoint = "sh"
+      args = [
+        "-ceu",
+        <<-EOT
+          git clone "$_CLONE_URL" .
+          git checkout "$_COMMIT_SHA"
+          git log -n 1 --oneline
+        EOT
+      ]
+    }
+
+    step {
+      id         = "prechecks"
+      name       = "node:24-alpine"
+      wait_for   = ["clone"]
+      entrypoint = "sh"
+      env = [
+        "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+        "NEXT_PUBLIC_APP_URL=$_APP_URL",
+        "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=$_POSTHOG_PROJECT_TOKEN",
+        "NEXT_PUBLIC_POSTHOG_HOST=$_POSTHOG_HOST",
+        "NEXT_TELEMETRY_DISABLED=1",
+      ]
+      args = [
+        "-ceu",
+        <<-EOT
+          corepack enable
+          corepack prepare pnpm@12.29.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+        EOT
+      ]
+    }
+
+    step {
+      id         = "build-and-push-web"
+      name       = "gcr.io/cloud-builders/docker"
+      wait_for   = ["prechecks"]
+      entrypoint = "sh"
+      args = [
+        "-ceu",
+        <<-EOT
+          docker build \
+            --file web/Dockerfile \
+            --target runner \
+            --build-arg "NEXT_PUBLIC_APP_URL=$_APP_URL" \
+            --build-arg "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=$_POSTHOG_PROJECT_TOKEN" \
+            --build-arg "NEXT_PUBLIC_POSTHOG_HOST=$_POSTHOG_HOST" \
+            --tag "$_AR_REPO/web:$_COMMIT_SHA" \
+            --tag "$_AR_REPO/web:latest" \
+            .
+          docker push "$_AR_REPO/web:$_COMMIT_SHA"
+          docker push "$_AR_REPO/web:latest"
+        EOT
+      ]
+    }
+
+    step {
+      id         = "detect-migrations"
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+      wait_for   = ["prechecks"]
+      entrypoint = "bash"
+      args = [
+        "-ceu",
+        <<-EOT
+          CURRENT_IMAGE=$$(gcloud run services describe "$_SERVICE" \
+            --region="$_REGION" \
+            --format='value(spec.template.spec.containers[0].image)')
+          LAST_SHA=$$(echo "$$CURRENT_IMAGE" | awk -F: '{print $$NF}')
+          echo "Currently deployed image: $$CURRENT_IMAGE (tag: $$LAST_SHA)"
+
+          if [ "$_RUN_MIGRATIONS" = "always" ]; then
+            echo "true" > /workspace/.run_migrations
+            exit 0
+          fi
+
+          if [ "$_RUN_MIGRATIONS" = "skip" ]; then
+            echo "false" > /workspace/.run_migrations
+            exit 0
+          fi
+
+          if git cat-file -e "$$LAST_SHA^{commit}" 2>/dev/null; then
+            SHORT_LAST=$$(echo "$$LAST_SHA" | cut -c1-7)
+            if git diff --quiet "$$LAST_SHA" "$_COMMIT_SHA" -- web/drizzle/; then
+              echo "false" > /workspace/.run_migrations
+              echo "Migrations: skipped (no changes under web/drizzle/ since $$SHORT_LAST)"
+              exit 0
+            else
+              echo "true" > /workspace/.run_migrations
+              echo "Migrations: required (web/drizzle/ changed since $$SHORT_LAST)"
+              exit 0
+            fi
+          fi
+
+          echo "true" > /workspace/.run_migrations
+          echo "Migrations: running idempotent migrate (could not diff against $$LAST_SHA)"
+        EOT
+      ]
+    }
+
+    step {
+      id         = "build-and-push-migrator"
+      name       = "gcr.io/cloud-builders/docker"
+      wait_for   = ["detect-migrations"]
+      entrypoint = "sh"
+      args = [
+        "-ceu",
+        <<-EOT
+          if [ "$$(cat /workspace/.run_migrations)" != "true" ]; then
+            echo "Skipping migrator image build."
+            exit 0
+          fi
+          docker build \
+            --file web/Dockerfile \
+            --target migrator \
+            --tag "$_AR_REPO/migrator:$_COMMIT_SHA" \
+            --tag "$_AR_REPO/migrator:latest" \
+            .
+          docker push "$_AR_REPO/migrator:$_COMMIT_SHA"
+          docker push "$_AR_REPO/migrator:latest"
+        EOT
+      ]
+    }
+
+    step {
+      id         = "run-migrations"
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+      wait_for   = ["build-and-push-migrator"]
+      entrypoint = "bash"
+      args = [
+        "-ceu",
+        <<-EOT
+          if [ "$$(cat /workspace/.run_migrations)" != "true" ]; then
+            echo "Skipping Cloud Run migration job."
+            exit 0
+          fi
+          gcloud run jobs update "$_MIGRATE_JOB" \
+            --region="$_REGION" \
+            --image="$_AR_REPO/migrator:$_COMMIT_SHA"
+          gcloud run jobs execute "$_MIGRATE_JOB" \
+            --region="$_REGION" \
+            --wait
+        EOT
+      ]
+    }
+
+    step {
+      id         = "deploy-web"
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+      wait_for   = ["build-and-push-web", "run-migrations"]
+      entrypoint = "bash"
+      args = [
+        "-ceu",
+        <<-EOT
+          gcloud run services update "$_SERVICE" \
+            --region="$_REGION" \
+            --image="$_AR_REPO/web:$_COMMIT_SHA"
+        EOT
+      ]
+    }
+
+    step {
+      id         = "smoke-test"
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+      wait_for   = ["deploy-web"]
+      entrypoint = "bash"
+      args = [
+        "-ceu",
+        <<-EOT
+          for i in 1 2 3 4 5; do
+            HEALTH=$$(curl -sf "$_APP_URL/api/health" || true)
+            HOME_STATUS=$$(curl -sS -o /dev/null -w "%%{http_code}" "$_APP_URL/" || true)
+            if [ "$$HOME_STATUS" = "200" ] && echo "$$HEALTH" | grep -q '"status":"ok"'; then
+              echo "Smoke test passed: / -> $$HOME_STATUS, /api/health -> $$HEALTH"
+              exit 0
+            fi
+            echo "Attempt $$i not ready yet (home=$$HOME_STATUS, health=$$HEALTH); retrying..."
+            sleep 3
+          done
+          echo "Smoke test failed after retries"
+          exit 1
+        EOT
+      ]
+    }
+  }
+
+  depends_on = [
+    google_project_iam_member.cloudbuild_p4sa_secret_admin,
+  ]
 }
 
 output "service_account_email" {
@@ -193,9 +470,21 @@ output "service_account_email" {
 }
 
 output "ci_trigger_id" {
-  value = local.enable_triggers ? google_cloudbuild_trigger.ci[0].trigger_id : null
+  value = google_cloudbuild_trigger.ci.trigger_id
 }
 
 output "deploy_trigger_id" {
-  value = local.enable_triggers ? google_cloudbuild_trigger.deploy[0].trigger_id : null
+  value = google_cloudbuild_trigger.deploy.trigger_id
+}
+
+output "ci_webhook_url" {
+  description = "Authenticated Cloud Build webhook URL for GitHub pull_request events."
+  value       = "https://cloudbuild.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/triggers/${google_cloudbuild_trigger.ci.name}:webhook?key=${google_apikeys_key.cloudbuild_webhook.key_string}&secret=${random_password.webhook_secret.result}"
+  sensitive   = true
+}
+
+output "deploy_webhook_url" {
+  description = "Authenticated Cloud Build webhook URL for GitHub push events."
+  value       = "https://cloudbuild.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/triggers/${google_cloudbuild_trigger.deploy.name}:webhook?key=${google_apikeys_key.cloudbuild_webhook.key_string}&secret=${random_password.webhook_secret.result}"
+  sensitive   = true
 }

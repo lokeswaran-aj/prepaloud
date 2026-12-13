@@ -3,6 +3,8 @@ locals {
     "run.googleapis.com",
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
+    "apikeys.googleapis.com",
+    "cloudresourcemanager.googleapis.com",
     "sqladmin.googleapis.com",
     "secretmanager.googleapis.com",
     "iam.googleapis.com",

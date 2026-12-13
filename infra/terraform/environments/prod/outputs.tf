@@ -62,3 +62,13 @@ output "cloudbuild_ci_trigger_id" {
 output "cloudbuild_deploy_trigger_id" {
   value = module.cloud_build.deploy_trigger_id
 }
+
+output "cloudbuild_ci_webhook_url" {
+  value     = module.cloud_build.ci_webhook_url
+  sensitive = true
+}
+
+output "cloudbuild_deploy_webhook_url" {
+  value     = module.cloud_build.deploy_webhook_url
+  sensitive = true
+}
