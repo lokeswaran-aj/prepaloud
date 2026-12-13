@@ -40,16 +40,6 @@ output "www_dns_records" {
   value       = module.domain.www_dns_records
 }
 
-output "github_workload_identity_provider" {
-  description = "Workload Identity Provider resource name for GitHub Actions."
-  value       = module.github_oidc.workload_identity_provider
-}
-
-output "github_deploy_service_account_email" {
-  description = "Least-privilege deploy service account email for GitHub Actions."
-  value       = module.github_oidc.deploy_service_account_email
-}
-
 output "cloudbuild_service_account_email" {
   description = "Least-privilege service account email for Google Cloud Build CI/CD."
   value       = module.cloud_build.service_account_email

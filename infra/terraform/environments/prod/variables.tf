@@ -94,15 +94,9 @@ variable "posthog_host" {
 }
 
 variable "github_repository" {
-  description = "GitHub repository (owner/repo) permitted to authenticate via Workload Identity Federation."
+  description = "GitHub repository (owner/repo) for Cloud Build triggers."
   type        = string
   default     = "lokeswaran-aj/prepaloud"
-}
-
-variable "github_environment" {
-  description = "GitHub Actions environment required for production deployments."
-  type        = string
-  default     = "production"
 }
 
 variable "cloudbuild_github_connection_id" {

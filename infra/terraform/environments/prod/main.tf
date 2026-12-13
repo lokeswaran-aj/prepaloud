@@ -8,8 +8,6 @@ locals {
     "sqladmin.googleapis.com",
     "secretmanager.googleapis.com",
     "iam.googleapis.com",
-    "iamcredentials.googleapis.com",
-    "sts.googleapis.com",
     "storage.googleapis.com",
   ])
 }
@@ -85,23 +83,6 @@ module "domain" {
   cloudflare_proxied    = var.cloudflare_proxied
 
   depends_on = [module.web]
-}
-
-module "github_oidc" {
-  source                          = "../../modules/github_oidc"
-  project_id                      = var.project_id
-  region                          = var.region
-  environment                     = var.environment
-  github_repository               = var.github_repository
-  github_environment              = var.github_environment
-  artifact_registry_repository_id = module.artifact_registry.repository_id
-  runtime_service_account_email   = module.web.service_account_email
-
-  depends_on = [
-    google_project_service.apis,
-    module.artifact_registry,
-    module.web,
-  ]
 }
 
 module "cloud_build" {
