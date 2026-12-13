@@ -29,6 +29,18 @@ variable "app_url" {
   type        = string
 }
 
+variable "posthog_project_token" {
+  description = "Optional PostHog project token for server-side analytics (NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN)."
+  type        = string
+  default     = ""
+}
+
+variable "posthog_host" {
+  description = "Optional PostHog ingestion host (e.g. https://us.i.posthog.com or https://eu.i.posthog.com)."
+  type        = string
+  default     = ""
+}
+
 variable "cloud_sql_connection_name" {
   description = "Cloud SQL instance connection name."
   type        = string
@@ -128,6 +140,16 @@ resource "google_cloud_run_v2_service" "web" {
       env {
         name  = "NEXT_PUBLIC_APP_URL"
         value = var.app_url
+      }
+
+      env {
+        name  = "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN"
+        value = var.posthog_project_token
+      }
+
+      env {
+        name  = "NEXT_PUBLIC_POSTHOG_HOST"
+        value = var.posthog_host
       }
 
       env {

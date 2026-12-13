@@ -3,9 +3,14 @@
 import { Button, Input } from "@heroui/react";
 import { Check, Loader2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { z } from "zod";
 import { cn } from "@/lib/cn";
+import {
+  captureClientEvent,
+  captureClientException,
+  getPostHogTracingHeaders,
+} from "@/lib/posthog-client";
 
 const emailSchema = z
   .string()
@@ -31,12 +36,33 @@ interface WaitlistFormProps {
 export function WaitlistForm({ className }: WaitlistFormProps) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<SubmitState>({ status: "idle" });
+  const hasTrackedEmailStartRef = useRef(false);
+  const hasTrackedEmailEnteredRef = useRef(false);
+
+  function trackEmailInputProgress(nextValue: string) {
+    if (nextValue.trim().length > 0 && !hasTrackedEmailStartRef.current) {
+      hasTrackedEmailStartRef.current = true;
+      captureClientEvent("waitlist_email_started", { source: "hero" });
+    }
+
+    if (
+      !hasTrackedEmailEnteredRef.current &&
+      emailSchema.safeParse(nextValue).success
+    ) {
+      hasTrackedEmailEnteredRef.current = true;
+      captureClientEvent("waitlist_email_entered", { source: "hero" });
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     const parsed = emailSchema.safeParse(email);
     if (!parsed.success) {
+      captureClientEvent("waitlist_validation_failed", {
+        source: "hero",
+        stage: "client",
+      });
       setState({
         status: "error",
         message:
@@ -46,12 +72,16 @@ export function WaitlistForm({ className }: WaitlistFormProps) {
       return;
     }
 
+    trackEmailInputProgress(parsed.data);
     setState({ status: "submitting" });
 
     try {
       const response = await fetch("/api/waitlist", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getPostHogTracingHeaders(),
+        },
         body: JSON.stringify({ email: parsed.data, source: "hero" }),
       });
 
@@ -63,6 +93,11 @@ export function WaitlistForm({ className }: WaitlistFormProps) {
       };
 
       if (!response.ok || !data.ok) {
+        captureClientEvent("waitlist_submission_failed", {
+          source: "hero",
+          reason: "api_error",
+          status: response.status,
+        });
         setState({
           status: "error",
           message:
@@ -79,7 +114,15 @@ export function WaitlistForm({ className }: WaitlistFormProps) {
           data.message ??
           "You're on the waitlist. We'll email your invite soon.",
       });
-    } catch {
+    } catch (error) {
+      captureClientEvent("waitlist_submission_failed", {
+        source: "hero",
+        reason: "network_error",
+      });
+      captureClientException(error, {
+        component: "WaitlistForm",
+        source: "hero",
+      });
       setState({
         status: "error",
         message: "Connection lost before your email was saved. Try again.",
@@ -131,7 +174,9 @@ export function WaitlistForm({ className }: WaitlistFormProps) {
                 value={email}
                 disabled={isSubmitting}
                 onChange={(event) => {
-                  setEmail(event.target.value);
+                  const nextValue = event.target.value;
+                  setEmail(nextValue);
+                  trackEmailInputProgress(nextValue);
                   if (state.status === "error") {
                     setState({ status: "idle" });
                   }

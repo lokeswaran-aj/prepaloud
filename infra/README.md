@@ -60,6 +60,8 @@ gcloud auth configure-docker "${REGION}-docker.pkg.dev"
 docker buildx build --platform linux/amd64 \
   -f web/Dockerfile --target runner \
   --build-arg NEXT_PUBLIC_APP_URL=https://prepaloud.com \
+  --build-arg NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN="<YOUR_POSTHOG_PROJECT_TOKEN>" \
+  --build-arg NEXT_PUBLIC_POSTHOG_HOST="https://us.i.posthog.com" \
   -t "${REPO}/web:latest" --push .
 
 # Build & push the Drizzle migration runner image
