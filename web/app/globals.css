@@ -19,8 +19,10 @@
     color-scheme: light;
     /* Bauhaus Studio chalk & matte graphite palette */
     --background: oklch(0.958 0.005 90);
+    --sidebar: oklch(0.936 0.006 90);
     --foreground: oklch(0.185 0.003 90);
     --surface: oklch(1 0 0);
+    --surface-subtle: oklch(0.972 0.004 90);
     --overlay: var(--surface);
     --muted: oklch(0.452 0.008 90);
     --border: oklch(0.885 0.008 90);
@@ -52,8 +54,10 @@
     color-scheme: dark;
     /* Obsidian Studio monochrome parity */
     --background: oklch(0.155 0.003 90);
+    --sidebar: oklch(0.178 0.004 90);
     --foreground: oklch(0.962 0.005 90);
     --surface: oklch(0.205 0.004 90);
+    --surface-subtle: oklch(0.18 0.004 90);
     --overlay: var(--surface);
     --muted: oklch(0.68 0.006 90);
     --border: oklch(0.285 0.005 90);
@@ -85,7 +89,9 @@
   --font-serif: var(--font-instrument-serif);
   --font-mono: var(--font-jetbrains);
   --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar);
   --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
   --color-rule: var(--rule);
