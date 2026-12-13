@@ -1,0 +1,14 @@
+{
+  "name": "agent",
+  "private": true,
+  "scripts": {
+    "dev": "uv run python -m prepaloud_agent.main dev",
+    "console": "uv run python -m prepaloud_agent.main console",
+    "start": "uv run python -m prepaloud_agent.main start",
+    "lint": "uv run ruff check . && uv run ruff format --check .",
+    "format": "uv run ruff format .",
+    "typecheck": "uv run mypy",
+    "test": "uv run pytest",
+    "build": "uv run python -m compileall -q src"
+  }
+}

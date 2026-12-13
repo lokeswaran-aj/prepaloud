@@ -29,10 +29,10 @@ steps:
       - |
         corepack enable
         corepack prepare pnpm@12.29.0 --activate
-        pnpm install --frozen-lockfile
-        pnpm lint
-        pnpm typecheck
-        pnpm build
+        pnpm install --frozen-lockfile --filter web...
+        pnpm --filter web lint
+        pnpm --filter web typecheck
+        pnpm --filter web build
 
   - id: build-and-push-web
     name: gcr.io/cloud-builders/docker
