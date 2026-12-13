@@ -22,3 +22,6 @@ cloudflare_proxied    = false
 # Optional: PostHog analytics (also pass as Docker --build-arg when building the web image)
 # posthog_project_token = "phc_your_project_token"
 # posthog_host          = "https://us.i.posthog.com"
+
+# Optional: Google Cloud Build 2nd-gen GitHub connection ID (creates PR CI + manually-approved deploy triggers)
+# cloudbuild_github_connection_id = "prepaloud-github"

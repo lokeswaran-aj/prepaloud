@@ -196,6 +196,13 @@ resource "google_cloud_run_v2_service" "web" {
     percent = 100
   }
 
+  # Image tag updates are rolled out by CI/CD with immutable commit SHAs
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+    ]
+  }
+
   depends_on = [
     google_project_iam_member.cloudsql_client,
     google_secret_manager_secret_iam_member.database_url_access,
@@ -250,6 +257,13 @@ resource "google_cloud_run_v2_job" "db_migrate" {
         }
       }
     }
+  }
+
+  # Migrator image tag updates are rolled out by CI/CD with immutable commit SHAs
+  lifecycle {
+    ignore_changes = [
+      template[0].template[0].containers[0].image,
+    ]
   }
 
   depends_on = [

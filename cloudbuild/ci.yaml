@@ -1,0 +1,32 @@
+# Google Cloud Build PR pre-checks (lint, typecheck, Next.js build, Terraform fmt/validate)
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: web-checks
+    name: node:24-alpine
+    env:
+      - COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+      - NEXT_PUBLIC_APP_URL=https://prepaloud.com
+      - NEXT_TELEMETRY_DISABLED=1
+    entrypoint: sh
+    args:
+      - -ceu
+      - |
+        corepack enable
+        corepack prepare pnpm@12.29.0 --activate
+        pnpm install --frozen-lockfile
+        pnpm lint
+        pnpm typecheck
+        pnpm build
+
+  - id: infra-checks
+    name: hashicorp/terraform:1.11
+    waitFor: ["-"]
+    entrypoint: sh
+    args:
+      - -ceu
+      - |
+        terraform fmt -check -recursive infra/terraform
+        terraform -chdir=infra/terraform/environments/prod init -backend=false
+        terraform -chdir=infra/terraform/environments/prod validate

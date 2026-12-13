@@ -92,3 +92,21 @@ variable "posthog_host" {
   type        = string
   default     = ""
 }
+
+variable "github_repository" {
+  description = "GitHub repository (owner/repo) permitted to authenticate via Workload Identity Federation."
+  type        = string
+  default     = "lokeswaran-aj/prepaloud"
+}
+
+variable "github_environment" {
+  description = "GitHub Actions environment required for production deployments."
+  type        = string
+  default     = "production"
+}
+
+variable "cloudbuild_github_connection_id" {
+  description = "Optional Cloud Build 2nd-gen GitHub connection ID in var.region (e.g. prepaloud-github) to enable PR CI and manually-approved prod deploy triggers."
+  type        = string
+  default     = ""
+}
