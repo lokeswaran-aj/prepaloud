@@ -131,6 +131,11 @@ resource "google_cloud_run_v2_service" "web" {
       }
 
       env {
+        name  = "GOOGLE_CLOUD_PROJECT"
+        value = var.project_id
+      }
+
+      env {
         name = "DATABASE_URL"
         value_source {
           secret_key_ref {
