@@ -134,6 +134,14 @@ resource "google_secret_manager_secret_version" "webhook_secret" {
   secret_data = random_password.webhook_secret.result
 }
 
+# Cloud Build's P4SA needs secretAccessor (not included in secretmanager.admin) to read webhook secrets
+resource "google_secret_manager_secret_iam_member" "cloudbuild_p4sa_webhook_accessor" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.webhook_secret.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
+}
+
 resource "google_apikeys_key" "cloudbuild_webhook" {
   project      = var.project_id
   name         = "prepaloud-cloudbuild-webhook-${var.environment}"
@@ -479,12 +487,12 @@ output "deploy_trigger_id" {
 
 output "ci_webhook_url" {
   description = "Authenticated Cloud Build webhook URL for GitHub pull_request events."
-  value       = "https://cloudbuild.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/triggers/${google_cloudbuild_trigger.ci.name}:webhook?key=${google_apikeys_key.cloudbuild_webhook.key_string}&secret=${random_password.webhook_secret.result}"
+  value       = "https://cloudbuild.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/triggers/${google_cloudbuild_trigger.ci.name}:webhook?key=${google_apikeys_key.cloudbuild_webhook.key_string}&secret=${random_password.webhook_secret.result}&projectId=${var.project_id}&trigger=${google_cloudbuild_trigger.ci.name}"
   sensitive   = true
 }
 
 output "deploy_webhook_url" {
   description = "Authenticated Cloud Build webhook URL for GitHub push events."
-  value       = "https://cloudbuild.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/triggers/${google_cloudbuild_trigger.deploy.name}:webhook?key=${google_apikeys_key.cloudbuild_webhook.key_string}&secret=${random_password.webhook_secret.result}"
+  value       = "https://cloudbuild.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/triggers/${google_cloudbuild_trigger.deploy.name}:webhook?key=${google_apikeys_key.cloudbuild_webhook.key_string}&secret=${random_password.webhook_secret.result}&projectId=${var.project_id}&trigger=${google_cloudbuild_trigger.deploy.name}"
   sensitive   = true
 }
