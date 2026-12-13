@@ -1,4 +1,6 @@
 # Google Cloud Build production deployment pipeline (usable via `gcloud builds submit`)
+timeout: 1200s
+
 options:
   logging: CLOUD_LOGGING_ONLY
 
@@ -35,6 +37,8 @@ steps:
   - id: build-and-push-web
     name: gcr.io/cloud-builders/docker
     waitFor: ["prechecks"]
+    env:
+      - DOCKER_BUILDKIT=1
     entrypoint: sh
     args:
       - -ceu
@@ -94,7 +98,9 @@ steps:
 
   - id: build-and-push-migrator
     name: gcr.io/cloud-builders/docker
-    waitFor: ["detect-migrations"]
+    waitFor: ["detect-migrations", "build-and-push-web"]
+    env:
+      - DOCKER_BUILDKIT=1
     entrypoint: sh
     args:
       - -ceu

@@ -177,6 +177,8 @@ resource "google_cloudbuild_trigger" "ci" {
   filter = "_PR_ACTION in ['opened', 'synchronize', 'reopened'] && _BASE_BRANCH == 'main'"
 
   build {
+    timeout = "1200s"
+
     options {
       logging = "CLOUD_LOGGING_ONLY"
     }
@@ -272,6 +274,8 @@ resource "google_cloudbuild_trigger" "deploy" {
   filter = "_REF == 'refs/heads/main'"
 
   build {
+    timeout = "1200s"
+
     options {
       logging = "CLOUD_LOGGING_ONLY"
     }
@@ -320,6 +324,7 @@ resource "google_cloudbuild_trigger" "deploy" {
       name       = "gcr.io/cloud-builders/docker"
       wait_for   = ["prechecks"]
       entrypoint = "sh"
+      env        = ["DOCKER_BUILDKIT=1"]
       args = [
         "-ceu",
         <<-EOT
@@ -384,8 +389,9 @@ resource "google_cloudbuild_trigger" "deploy" {
     step {
       id         = "build-and-push-migrator"
       name       = "gcr.io/cloud-builders/docker"
-      wait_for   = ["detect-migrations"]
+      wait_for   = ["detect-migrations", "build-and-push-web"]
       entrypoint = "sh"
+      env        = ["DOCKER_BUILDKIT=1"]
       args = [
         "-ceu",
         <<-EOT
