@@ -49,3 +49,16 @@ output "github_deploy_service_account_email" {
   description = "Least-privilege deploy service account email for GitHub Actions."
   value       = module.github_oidc.deploy_service_account_email
 }
+
+output "cloudbuild_service_account_email" {
+  description = "Least-privilege service account email for Google Cloud Build CI/CD."
+  value       = module.cloud_build.service_account_email
+}
+
+output "cloudbuild_ci_trigger_id" {
+  value = module.cloud_build.ci_trigger_id
+}
+
+output "cloudbuild_deploy_trigger_id" {
+  value = module.cloud_build.deploy_trigger_id
+}

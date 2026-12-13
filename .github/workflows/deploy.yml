@@ -120,6 +120,8 @@ jobs:
           provenance: false
           build-args: |
             NEXT_PUBLIC_APP_URL=${{ vars.APP_URL }}
+            NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=${{ vars.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN }}
+            NEXT_PUBLIC_POSTHOG_HOST=${{ vars.NEXT_PUBLIC_POSTHOG_HOST }}
           tags: |
             ${{ vars.ARTIFACT_REGISTRY_REPO }}/web:${{ github.sha }}
             ${{ vars.ARTIFACT_REGISTRY_REPO }}/web:latest

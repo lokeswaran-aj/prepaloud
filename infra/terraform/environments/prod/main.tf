@@ -2,6 +2,7 @@ locals {
   required_apis = toset([
     "run.googleapis.com",
     "artifactregistry.googleapis.com",
+    "cloudbuild.googleapis.com",
     "sqladmin.googleapis.com",
     "secretmanager.googleapis.com",
     "iam.googleapis.com",
@@ -93,6 +94,29 @@ module "github_oidc" {
   github_environment              = var.github_environment
   artifact_registry_repository_id = module.artifact_registry.repository_id
   runtime_service_account_email   = module.web.service_account_email
+
+  depends_on = [
+    google_project_service.apis,
+    module.artifact_registry,
+    module.web,
+  ]
+}
+
+module "cloud_build" {
+  source                          = "../../modules/cloud_build"
+  project_id                      = var.project_id
+  region                          = var.region
+  environment                     = var.environment
+  github_repository               = var.github_repository
+  github_connection_id            = var.cloudbuild_github_connection_id
+  artifact_registry_repository_id = module.artifact_registry.repository_id
+  artifact_registry_url           = module.artifact_registry.repository_url
+  runtime_service_account_email   = module.web.service_account_email
+  web_service_name                = module.web.service_name
+  migrate_job_name                = module.web.migrate_job_name
+  app_url                         = "https://${var.domain}"
+  posthog_project_token           = var.posthog_project_token
+  posthog_host                    = var.posthog_host
 
   depends_on = [
     google_project_service.apis,

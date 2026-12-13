@@ -104,3 +104,9 @@ variable "github_environment" {
   type        = string
   default     = "production"
 }
+
+variable "cloudbuild_github_connection_id" {
+  description = "Optional Cloud Build 2nd-gen GitHub connection ID in var.region (e.g. prepaloud-github) to enable PR CI and manually-approved prod deploy triggers."
+  type        = string
+  default     = ""
+}
