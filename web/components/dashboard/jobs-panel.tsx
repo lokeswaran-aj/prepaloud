@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import {
   AlertCircle,
   Eye,
@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { JobPreviewModal } from "@/components/dashboard/job-preview-modal";
 import {
   getUnsupportedJobPortal,
@@ -15,6 +16,7 @@ import {
   MIN_JOB_TEXT_CHARS,
   type JobListItem,
 } from "@/lib/job-schema";
+import { useLiveJobs } from "@/lib/use-dashboard-resources";
 
 interface JobsPanelProps {
   initialJobs: JobListItem[];
@@ -53,7 +55,8 @@ function summarizeJob(job: JobListItem): string {
 }
 
 export function JobsPanel({ initialJobs }: JobsPanelProps) {
-  const [jobs, setJobs] = useState<JobListItem[]>(initialJobs);
+  const router = useRouter();
+  const { data: jobs, setData: setJobs } = useLiveJobs(initialJobs);
   const [manualMode, setManualMode] = useState(false);
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
@@ -63,7 +66,6 @@ export function JobsPanel({ initialJobs }: JobsPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
 
-  const hasProcessing = jobs.some((j) => j.parseStatus === "processing");
   const activePreview =
     previewId ? (jobs.find((j) => j.id === previewId) ?? null) : null;
   const unsupportedPortal = !manualMode ? getUnsupportedJobPortal(url) : null;
@@ -71,24 +73,13 @@ export function JobsPanel({ initialJobs }: JobsPanelProps) {
     ? getUnsupportedPortalMessage(unsupportedPortal)
     : error;
 
-  const fetchJobs = useCallback(async () => {
-    try {
-      const response = await fetch("/api/jobs", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = (await response.json()) as { jobs: JobListItem[] };
-      setJobs(data.jobs);
-    } catch {
-      // Transient poll failure; next 3s tick retries
-    }
+  // Reset transient modal/error UI when Next.js `<Activity>` hides this route
+  useLayoutEffect(() => {
+    return () => {
+      setPreviewId(null);
+      setError(null);
+    };
   }, []);
-
-  useEffect(() => {
-    if (!hasProcessing) return;
-    const interval = window.setInterval(() => {
-      void fetchJobs();
-    }, 3_000);
-    return () => window.clearInterval(interval);
-  }, [hasProcessing, fetchJobs]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -136,6 +127,7 @@ export function JobsPanel({ initialJobs }: JobsPanelProps) {
 
       const created = payload.job;
       setJobs((prev) => [created, ...prev]);
+      router.refresh();
 
       if (!manualMode) {
         setUrl("");
@@ -169,6 +161,7 @@ export function JobsPanel({ initialJobs }: JobsPanelProps) {
 
       const updated = payload.job;
       setJobs((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      router.refresh();
     } finally {
       setBusyId(null);
     }
@@ -194,6 +187,7 @@ export function JobsPanel({ initialJobs }: JobsPanelProps) {
         setPreviewId(null);
       }
       setJobs((prev) => prev.filter((item) => item.id !== id));
+      router.refresh();
     } finally {
       setBusyId(null);
     }

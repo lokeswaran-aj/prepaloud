@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
-import { after, NextResponse } from "next/server";
+import { after } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { resumes } from "@/db/schema";
+import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { logger } from "@/lib/logger";
 import { parseResumeInBackground } from "@/lib/resume-parser";
@@ -22,24 +23,24 @@ import { deleteResumeObject, uploadResumeObject } from "@/lib/storage";
 export async function GET() {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const items = await listUserResumes(session.user.id);
-  return NextResponse.json({ resumes: items });
+  return noStoreJson({ resumes: items });
 }
 
 export async function POST(request: Request) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   let formData: FormData;
   try {
     formData = await request.formData();
   } catch {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Expected multipart form data with a resume file." },
       { status: 400 },
     );
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
 
   const fileEntry = formData.get("file");
   if (!(fileEntry instanceof File)) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "No resume file was provided." },
       { status: 400 },
     );
@@ -64,14 +65,14 @@ export async function POST(request: Request) {
     rawText = await extractResumeRawText(buffer, mimeType);
   } catch (error) {
     if (error instanceof ResumeValidationError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return noStoreJson({ error: error.message }, { status: 400 });
     }
     logger.error("Failed to extract raw text from uploaded resume", {
       event: "resume.text_extract_failed",
       userId: session.user.id,
       error,
     });
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Unable to read this file. Try exporting a fresh PDF or DOCX." },
       { status: 400 },
     );
@@ -92,7 +93,7 @@ export async function POST(request: Request) {
       userId: session.user.id,
       error,
     });
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Could not store the resume file. Please try again." },
       { status: 500 },
     );
@@ -147,11 +148,13 @@ export async function POST(request: Request) {
       userId: session.user.id,
       error,
     });
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Could not save resume metadata. Please try again." },
       { status: 500 },
     );
   }
+
+  revalidateDashboardRoutes();
 
   // Schedule Gemini structured extraction after response is flushed to the user
   after(async () => {
@@ -172,7 +175,7 @@ export async function POST(request: Request) {
     sizeBytes: buffer.byteLength,
   });
 
-  return NextResponse.json(
+  return noStoreJson(
     { resume: serializeResume(created) },
     { status: 201 },
   );

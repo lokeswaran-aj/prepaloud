@@ -2,11 +2,15 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Mic } from "lucide-react";
 import Link from "next/link";
+import {
+  OverviewJobSummary,
+  OverviewResumeSummary,
+} from "@/components/dashboard/overview-library-counts";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PrepAloudAvatar } from "@/components/logo";
 import { requireSession } from "@/lib/auth-session";
-import { getUserJobCount } from "@/lib/jobs";
-import { getUserResumeCount } from "@/lib/resumes";
+import { listUserJobs } from "@/lib/jobs";
+import { listUserResumes } from "@/lib/resumes";
 
 export const metadata: Metadata = {
   title: "Overview",
@@ -21,50 +25,14 @@ const CALL_STEPS = [
 
 async function JobCountSummary() {
   const session = await requireSession();
-  const count = await getUserJobCount(session.user.id);
-
-  return (
-    <div className="flex items-baseline justify-between gap-4">
-      <div>
-        <h2 className="text-sm font-semibold text-ink">Job postings</h2>
-        <p className="mt-1 text-xs text-ink-muted">
-          {count === 0
-            ? "No job descriptions saved yet."
-            : `${count} ${count === 1 ? "job" : "jobs"} saved.`}
-        </p>
-      </div>
-      <Link
-        href="/app/jobs"
-        className="shrink-0 text-xs font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
-      >
-        {count === 0 ? "Add a job" : "Manage"}
-      </Link>
-    </div>
-  );
+  const initialJobs = await listUserJobs(session.user.id);
+  return <OverviewJobSummary initialJobs={initialJobs} />;
 }
 
 async function ResumeCountSummary() {
   const session = await requireSession();
-  const count = await getUserResumeCount(session.user.id);
-
-  return (
-    <div className="flex items-baseline justify-between gap-4 border-t border-rule pt-6 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-8">
-      <div>
-        <h2 className="text-sm font-semibold text-ink">Resumes</h2>
-        <p className="mt-1 text-xs text-ink-muted">
-          {count === 0
-            ? "No resumes uploaded yet."
-            : `${count} ${count === 1 ? "resume" : "resumes"} uploaded.`}
-        </p>
-      </div>
-      <Link
-        href="/app/resumes"
-        className="shrink-0 text-xs font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
-      >
-        {count === 0 ? "Upload resume" : "Manage"}
-      </Link>
-    </div>
-  );
+  const initialResumes = await listUserResumes(session.user.id);
+  return <OverviewResumeSummary initialResumes={initialResumes} />;
 }
 
 export default function OverviewPage() {

@@ -1,6 +1,7 @@
-import { after, NextResponse } from "next/server";
+import { after } from "next/server";
 import { getDb } from "@/db";
 import { jobPostings } from "@/db/schema";
+import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { getFirecrawlEnv } from "@/lib/env";
 import {
@@ -16,24 +17,24 @@ import { logger } from "@/lib/logger";
 export async function GET() {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const jobs = await listUserJobs(session.user.id);
-  return NextResponse.json({ jobs });
+  return noStoreJson({ jobs });
 }
 
 export async function POST(request: Request) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Request body must be valid JSON." },
       { status: 400 },
     );
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
   const parsed = createJobSchema.safeParse(body);
   if (!parsed.success) {
     const firstIssue = parsed.error.issues[0];
-    return NextResponse.json(
+    return noStoreJson(
       { error: firstIssue?.message ?? "Invalid job posting input." },
       { status: 400 },
     );
@@ -64,7 +65,7 @@ export async function POST(request: Request) {
         error instanceof JobUrlValidationError
           ? error.message
           : "Enter a valid public job posting URL.";
-      return NextResponse.json({ error: message }, { status: 400 });
+      return noStoreJson({ error: message }, { status: 400 });
     }
 
     // Fail fast if Firecrawl Cloud API key is missing in the environment
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
         event: "job.firecrawl_not_configured",
         userId: session.user.id,
       });
-      return NextResponse.json(
+      return noStoreJson(
         {
           error:
             "Job link import is not configured right now. Paste the job description directly instead.",
@@ -111,11 +112,13 @@ export async function POST(request: Request) {
       userId: session.user.id,
       error,
     });
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Unable to save your job posting. Try again." },
       { status: 500 },
     );
   }
+
+  revalidateDashboardRoutes();
 
   logger.info("Job posting saved; background parsing scheduled", {
     event: "job.created",
@@ -137,5 +140,5 @@ export async function POST(request: Request) {
     }),
   );
 
-  return NextResponse.json({ job: serializeJob(created) }, { status: 201 });
+  return noStoreJson({ job: serializeJob(created) }, { status: 201 });
 }

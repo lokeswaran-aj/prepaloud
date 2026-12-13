@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -11,6 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AudioDeviceCheck } from "@/components/dashboard/audio-device-check";
 import { JobPreviewModal } from "@/components/dashboard/job-preview-modal";
 import { ResumePreviewModal } from "@/components/dashboard/resume-preview-modal";
@@ -25,6 +26,7 @@ import {
   MAX_RESUME_BYTES,
   type ResumeListItem,
 } from "@/lib/resume-schema";
+import { useLiveJobs, useLiveResumes } from "@/lib/use-dashboard-resources";
 
 type StepNumber = 1 | 2 | 3;
 
@@ -57,11 +59,12 @@ export function InterviewSetupWizard({
   initialResumes,
   initialJobs,
 }: InterviewSetupWizardProps) {
+  const router = useRouter();
   const [step, setStep] = useState<StepNumber>(1);
 
-  // Step 1 — Resume selection & inline upload
+  // Step 1 — Resume selection & inline upload (backed by shared live store)
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [resumes, setResumes] = useState<ResumeListItem[]>(initialResumes);
+  const { data: resumes, setData: setResumes } = useLiveResumes(initialResumes);
   const [selectedResumeId, setSelectedResumeId] = useState<string | null>(
     () =>
       initialResumes.find((r) => r.isDefault)?.id ??
@@ -73,15 +76,15 @@ export function InterviewSetupWizard({
   const [isReparsing, setIsReparsing] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
 
-  // Step 2 — Saved jobs + inline import/paste
-  const [jobs, setJobs] = useState<JobListItem[]>(initialJobs);
+  // Step 2 — Saved jobs + inline import/paste (backed by shared live store)
+  const { data: jobs, setData: setJobs } = useLiveJobs(initialJobs);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(
     () =>
       initialJobs.find((j) => j.parseStatus === "ready")?.id ??
       initialJobs[0]?.id ??
       null,
   );
-  const [showAddJob, setShowAddJob] = useState(initialJobs.length === 0);
+  const [userWantsAddJob, setUserWantsAddJob] = useState(false);
   const [manualJdMode, setManualJdMode] = useState(false);
   const [jobUrl, setJobUrl] = useState("");
   const [manualRole, setManualRole] = useState("");
@@ -94,56 +97,44 @@ export function InterviewSetupWizard({
   const [micReady, setMicReady] = useState(false);
   const [roomNotice, setRoomNotice] = useState<string | null>(null);
 
+  // Reset transient modals/errors when Next.js `<Activity>` hides this route
+  useLayoutEffect(() => {
+    return () => {
+      setPreviewId(null);
+      setPreviewJobId(null);
+      setStepError(null);
+      setRoomNotice(null);
+    };
+  }, []);
+
+  const effectiveSelectedResumeId =
+    selectedResumeId && resumes.some((r) => r.id === selectedResumeId)
+      ? selectedResumeId
+      : (resumes.find((r) => r.isDefault)?.id ?? resumes[0]?.id ?? null);
   const selectedResume =
-    resumes.find((r) => r.id === selectedResumeId) ?? null;
+    resumes.find((r) => r.id === effectiveSelectedResumeId) ?? null;
   const activePreview =
     previewId ? (resumes.find((r) => r.id === previewId) ?? null) : null;
-  const hasProcessingResume = resumes.some(
-    (r) => r.parseStatus === "processing",
-  );
 
-  const selectedJob = jobs.find((j) => j.id === selectedJobId) ?? null;
+  const effectiveSelectedJobId =
+    selectedJobId && jobs.some((j) => j.id === selectedJobId)
+      ? selectedJobId
+      : (jobs.find((j) => j.parseStatus === "ready")?.id ??
+        jobs[0]?.id ??
+        null);
+  const selectedJob =
+    jobs.find((j) => j.id === effectiveSelectedJobId) ?? null;
   const activeJobPreview =
     previewJobId ? (jobs.find((j) => j.id === previewJobId) ?? null) : null;
-  const hasProcessingJob = jobs.some((j) => j.parseStatus === "processing");
+  const showAddJob = jobs.length === 0 || userWantsAddJob;
 
-  const pollResumes = useCallback(async () => {
-    try {
-      const response = await fetch("/api/resumes", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = (await response.json()) as { resumes: ResumeListItem[] };
-      setResumes(data.resumes);
-    } catch {
-      // Transient poll failure; next 3s tick retries
-    }
-  }, []);
-
-  const pollJobs = useCallback(async () => {
-    try {
-      const response = await fetch("/api/jobs", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = (await response.json()) as { jobs: JobListItem[] };
-      setJobs(data.jobs);
-    } catch {
-      // Transient poll failure; next 3s tick retries
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!hasProcessingResume) return;
-    const interval = window.setInterval(() => {
-      void pollResumes();
-    }, 3_000);
-    return () => window.clearInterval(interval);
-  }, [hasProcessingResume, pollResumes]);
-
-  useEffect(() => {
-    if (!hasProcessingJob) return;
-    const interval = window.setInterval(() => {
-      void pollJobs();
-    }, 3_000);
-    return () => window.clearInterval(interval);
-  }, [hasProcessingJob, pollJobs]);
+  // Guard against stepping past a resume/job that was deleted on another route
+  const activeStep: StepNumber =
+    step > 1 && (!selectedResume || selectedResume.parseStatus !== "ready")
+      ? 1
+      : step === 3 && (!selectedJob || selectedJob.parseStatus !== "ready")
+        ? 2
+        : step;
 
   async function handleResumeUpload(
     event: React.ChangeEvent<HTMLInputElement>,
@@ -177,8 +168,12 @@ export function InterviewSetupWizard({
       }
 
       const uploaded = payload.resume;
-      setResumes((prev) => [uploaded, ...prev]);
+      setResumes((prev) => {
+        const next = [uploaded, ...prev];
+        return next.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+      });
       setSelectedResumeId(uploaded.id);
+      router.refresh();
     } catch {
       setStepError("Network error while uploading. Please try again.");
     } finally {
@@ -205,6 +200,7 @@ export function InterviewSetupWizard({
         setResumes((prev) =>
           prev.map((item) => (item.id === id ? updated : item)),
         );
+        router.refresh();
       } else {
         setStepError(payload.error ?? "Could not restart resume extraction.");
       }
@@ -283,10 +279,11 @@ export function InterviewSetupWizard({
       const created = payload.job;
       setJobs((prev) => [created, ...prev]);
       setSelectedJobId(created.id);
-      setShowAddJob(false);
+      setUserWantsAddJob(false);
       setJobUrl("");
       setManualRole("");
       setManualJd("");
+      router.refresh();
     } catch {
       setStepError("Network error while saving job posting. Try again.");
     } finally {
@@ -310,6 +307,7 @@ export function InterviewSetupWizard({
         setJobs((prev) =>
           prev.map((item) => (item.id === id ? updated : item)),
         );
+        router.refresh();
       } else {
         setStepError(payload.error ?? "Could not restart reading this posting.");
       }
@@ -360,7 +358,7 @@ export function InterviewSetupWizard({
   const selectedJobFailed =
     !showAddJob && selectedJob?.parseStatus === "failed";
   const unsupportedJobPortal =
-    step === 2 && showAddJob && !manualJdMode
+    activeStep === 2 && showAddJob && !manualJdMode
       ? getUnsupportedJobPortal(jobUrl)
       : null;
   const visibleStep2Error = unsupportedJobPortal
@@ -380,7 +378,7 @@ export function InterviewSetupWizard({
         </Link>
 
         <span className="text-xs font-medium text-ink-muted">
-          Step {step} of 4
+          Step {activeStep} of 4
         </span>
       </div>
 
@@ -390,8 +388,8 @@ export function InterviewSetupWizard({
         className="grid grid-cols-4 gap-2"
       >
         {STEPS.map((item) => {
-          const isDone = item.num < step;
-          const isCurrent = item.num === step;
+          const isDone = item.num < activeStep;
+          const isCurrent = item.num === activeStep;
           return (
             <li key={item.num} className="space-y-1.5">
               <div
@@ -414,7 +412,7 @@ export function InterviewSetupWizard({
       </ol>
 
       {/* STEP 1: RESUME */}
-      {step === 1 ? (
+      {activeStep === 1 ? (
         <section className="space-y-5">
           <div>
             <h1 className="text-[22px] font-semibold tracking-[-0.03em] text-ink">
@@ -442,7 +440,7 @@ export function InterviewSetupWizard({
               aria-label="Saved resumes"
             >
               {resumes.map((item) => {
-                const isSelected = item.id === selectedResumeId;
+                const isSelected = item.id === effectiveSelectedResumeId;
                 return (
                   <div
                     key={item.id}
@@ -617,7 +615,12 @@ export function InterviewSetupWizard({
             </Link>
             <button
               type="button"
-              disabled={selectedIsProcessing || selectedFailed || isUploading}
+              disabled={
+                !selectedResume ||
+                selectedIsProcessing ||
+                selectedFailed ||
+                isUploading
+              }
               onClick={handleNextFromResume}
               className="button--brand inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -638,7 +641,7 @@ export function InterviewSetupWizard({
       ) : null}
 
       {/* STEP 2: JOB DESCRIPTION */}
-      {step === 2 ? (
+      {activeStep === 2 ? (
         <section className="space-y-5">
           <div>
             <h1 className="text-[22px] font-semibold tracking-[-0.03em] text-ink">
@@ -660,7 +663,7 @@ export function InterviewSetupWizard({
               aria-label="Saved job postings"
             >
               {jobs.map((item) => {
-                const isSelected = item.id === selectedJobId;
+                const isSelected = item.id === effectiveSelectedJobId;
                 return (
                   <div
                     key={item.id}
@@ -760,7 +763,7 @@ export function InterviewSetupWizard({
                 <button
                   type="button"
                   onClick={() => {
-                    setShowAddJob(true);
+                    setUserWantsAddJob(true);
                     setStepError(null);
                   }}
                   className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-ink underline decoration-rule underline-offset-4 hover:decoration-ink"
@@ -884,7 +887,7 @@ export function InterviewSetupWizard({
                   <button
                     type="button"
                     onClick={() => {
-                      setShowAddJob(false);
+                      setUserWantsAddJob(false);
                       setStepError(null);
                     }}
                     className="cursor-pointer text-xs font-medium text-ink-muted underline decoration-rule underline-offset-4 transition-colors hover:text-ink hover:decoration-ink"
@@ -917,6 +920,7 @@ export function InterviewSetupWizard({
               type="button"
               disabled={
                 isSavingJob ||
+                (!showAddJob && !selectedJob) ||
                 selectedJobIsProcessing ||
                 selectedJobFailed ||
                 Boolean(unsupportedJobPortal)
@@ -955,7 +959,7 @@ export function InterviewSetupWizard({
       ) : null}
 
       {/* STEP 3: AUDIO & MIC CHECK */}
-      {step === 3 ? (
+      {activeStep === 3 ? (
         <section className="space-y-5">
           <div>
             <h1 className="text-[22px] font-semibold tracking-[-0.03em] text-ink">

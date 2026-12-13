@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { ResumeListItem } from "@/lib/resume-schema";
+import { revalidateResumes } from "@/lib/use-dashboard-resources";
 
 interface ResumePreviewModalProps {
   resume: ResumeListItem | null;
@@ -34,6 +35,16 @@ export function ResumePreviewModal({
   const [activeTab, setActiveTab] = useState<"structured" | "file">(
     "structured",
   );
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<{
+    message: string;
+    notFound: boolean;
+  } | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfAttempt, setPdfAttempt] = useState(0);
+
+  const resumeId = resume?.id ?? null;
+  const isPdf = resume?.mimeType === "application/pdf";
 
   useEffect(() => {
     if (!resume) return;
@@ -54,11 +65,91 @@ export function ResumePreviewModal({
     };
   }, [resume, onClose]);
 
+  // Fetch PDF bytes cleanly before mounting the iframe so HTTP errors (e.g. 404/500)
+  // never render raw JSON inside the browser's iframe viewer.
+  useEffect(() => {
+    if (!resumeId || !isPdf || activeTab !== "file" || pdfBlobUrl) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    async function loadPdf() {
+      setPdfLoading(true);
+      setPdfError(null);
+      try {
+        const response = await fetch(`/api/resumes/${resumeId}/file`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          if (cancelled) return;
+
+          const notFound = response.status === 404;
+          if (notFound) {
+            void revalidateResumes();
+          }
+          setPdfError({
+            message: notFound
+              ? "This resume file is no longer available."
+              : (payload.error ?? "Unable to load the PDF file."),
+            notFound,
+          });
+          return;
+        }
+
+        const contentType = response.headers.get("content-type") ?? "";
+        if (!contentType.toLowerCase().includes("application/pdf")) {
+          if (cancelled) return;
+          setPdfError({
+            message: "Unable to preview this file as a PDF.",
+            notFound: false,
+          });
+          return;
+        }
+
+        const blob = await response.blob();
+        if (cancelled) return;
+        const objectUrl = URL.createObjectURL(blob);
+        setPdfBlobUrl(objectUrl);
+      } catch (err) {
+        if (cancelled || (err instanceof Error && err.name === "AbortError")) {
+          return;
+        }
+        setPdfError({
+          message: "Network error while loading the PDF file.",
+          notFound: false,
+        });
+      } finally {
+        if (!cancelled) {
+          setPdfLoading(false);
+        }
+      }
+    }
+
+    void loadPdf();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [resumeId, isPdf, activeTab, pdfBlobUrl, pdfAttempt]);
+
+  useEffect(() => {
+    return () => {
+      if (pdfBlobUrl) {
+        URL.revokeObjectURL(pdfBlobUrl);
+      }
+    };
+  }, [pdfBlobUrl]);
+
   if (!resume) return null;
 
-  const isPdf = resume.mimeType === "application/pdf";
   const fileUrl = `/api/resumes/${resume.id}/file`;
-  const pdfViewerUrl = `${fileUrl}#navpanes=0&view=FitH`;
+  const pdfViewerUrl = pdfBlobUrl ? `${pdfBlobUrl}#navpanes=0&view=FitH` : null;
   const downloadUrl = `/api/resumes/${resume.id}/file?download=1`;
   const data = resume.parsedData;
 
@@ -92,13 +183,15 @@ export function ResumePreviewModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <a
-              href={downloadUrl}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rule bg-surface-subtle px-3 text-xs font-medium text-ink transition-colors hover:border-ink-muted"
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Download</span>
-            </a>
+            {!pdfError?.notFound ? (
+              <a
+                href={downloadUrl}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rule bg-surface-subtle px-3 text-xs font-medium text-ink transition-colors hover:border-ink-muted"
+              >
+                <Download className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Download</span>
+              </a>
+            ) : null}
 
             <button
               type="button"
@@ -374,24 +467,59 @@ export function ResumePreviewModal({
               </div>
             )
           ) : isPdf ? (
-            <div className="space-y-3">
-              <iframe
-                src={pdfViewerUrl}
-                title={resume.fileName}
-                className="h-[62svh] w-full rounded-lg border border-rule bg-canvas"
-              />
-              <div className="flex justify-end">
-                <a
-                  href={fileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted underline decoration-rule underline-offset-4 hover:text-ink hover:decoration-ink"
-                >
-                  <span>Open PDF in new tab</span>
-                  <ExternalLink className="size-3.5" aria-hidden="true" />
-                </a>
+            pdfError ? (
+              <div className="space-y-3 py-8">
+                <div className="inline-flex items-center gap-2 text-sm font-medium text-danger-ink">
+                  <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{pdfError.message}</span>
+                </div>
+                <p className="max-w-md text-xs leading-relaxed text-ink-muted">
+                  {pdfError.notFound
+                    ? "It may have been deleted in another tab or window. Close this preview to see your updated library."
+                    : "Try loading the original file again, or download it directly."}
+                </p>
+                {!pdfError.notFound ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPdfError(null);
+                      setPdfAttempt((n) => n + 1);
+                    }}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-rule bg-surface-subtle px-3 text-xs font-medium text-ink transition-colors hover:border-ink-muted"
+                  >
+                    <RefreshCw className="size-3.5" aria-hidden="true" />
+                    <span>Try again</span>
+                  </button>
+                ) : null}
               </div>
-            </div>
+            ) : pdfLoading || !pdfViewerUrl ? (
+              <div className="flex h-[62svh] flex-col items-center justify-center gap-2 rounded-lg border border-rule bg-canvas text-xs text-ink-muted">
+                <Loader2
+                  className="size-4 animate-spin text-signal"
+                  aria-hidden="true"
+                />
+                <span>Loading PDF…</span>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <iframe
+                  src={pdfViewerUrl}
+                  title={resume.fileName}
+                  className="h-[62svh] w-full rounded-lg border border-rule bg-canvas"
+                />
+                <div className="flex justify-end">
+                  <a
+                    href={fileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted underline decoration-rule underline-offset-4 hover:text-ink hover:decoration-ink"
+                  >
+                    <span>Open PDF in new tab</span>
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+              </div>
+            )
           ) : (
             <div className="space-y-2.5 py-8">
               <p className="text-sm font-medium text-ink">
