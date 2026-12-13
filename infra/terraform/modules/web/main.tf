@@ -99,6 +99,32 @@ variable "google_client_secret" {
   default     = ""
 }
 
+variable "enable_gemini_api" {
+  description = "Mount GEMINI_API_KEY from Secret Manager into Cloud Run (enable after adding a secret version or setting gemini_api_key)."
+  type        = bool
+  default     = false
+}
+
+variable "gemini_api_key" {
+  description = "Optional Gemini API key. When provided, Terraform creates a Secret Manager version and mounts it into Cloud Run."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "enable_firecrawl_api" {
+  description = "Mount FIRECRAWL_API_KEY from Secret Manager into Cloud Run (enable after adding a secret version or setting firecrawl_api_key)."
+  type        = bool
+  default     = false
+}
+
+variable "firecrawl_api_key" {
+  description = "Optional Firecrawl API key. When provided, Terraform creates a Secret Manager version and mounts it into Cloud Run."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 # Dedicated least-privilege Service Account for the web app & migration job
 resource "google_service_account" "web" {
   project      = var.project_id
@@ -197,8 +223,56 @@ resource "google_secret_manager_secret_iam_member" "google_client_secret_access"
   member    = "serviceAccount:${google_service_account.web.email}"
 }
 
+# Gemini API key for structured resume and job description parsing (populate via TF_VAR_* or `gcloud secrets versions add`)
+resource "google_secret_manager_secret" "gemini_api_key" {
+  project   = var.project_id
+  secret_id = "prepaloud-gemini-api-key-${var.environment}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "gemini_api_key" {
+  count       = var.gemini_api_key != "" ? 1 : 0
+  secret      = google_secret_manager_secret.gemini_api_key.id
+  secret_data = var.gemini_api_key
+}
+
+resource "google_secret_manager_secret_iam_member" "gemini_api_key_access" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.gemini_api_key.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
+# Firecrawl API key for scraping job posting URLs (populate via TF_VAR_* or `gcloud secrets versions add`)
+resource "google_secret_manager_secret" "firecrawl_api_key" {
+  project   = var.project_id
+  secret_id = "prepaloud-firecrawl-api-key-${var.environment}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "firecrawl_api_key" {
+  count       = var.firecrawl_api_key != "" ? 1 : 0
+  secret      = google_secret_manager_secret.firecrawl_api_key.id
+  secret_data = var.firecrawl_api_key
+}
+
+resource "google_secret_manager_secret_iam_member" "firecrawl_api_key_access" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.firecrawl_api_key.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
 locals {
-  mount_google_auth_secrets = var.enable_google_auth || (var.google_client_id != "" && var.google_client_secret != "")
+  mount_google_auth_secrets  = var.enable_google_auth || (var.google_client_id != "" && var.google_client_secret != "")
+  mount_gemini_api_secret    = var.enable_gemini_api || var.gemini_api_key != ""
+  mount_firecrawl_api_secret = var.enable_firecrawl_api || var.firecrawl_api_key != ""
 }
 
 resource "google_cloud_run_v2_service" "web" {
@@ -290,6 +364,32 @@ resource "google_cloud_run_v2_service" "web" {
         }
       }
 
+      dynamic "env" {
+        for_each = local.mount_gemini_api_secret ? [1] : []
+        content {
+          name = "GEMINI_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.gemini_api_key.secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.mount_firecrawl_api_secret ? [1] : []
+        content {
+          name = "FIRECRAWL_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.firecrawl_api_key.secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
       env {
         name  = "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN"
         value = var.posthog_project_token
@@ -362,9 +462,13 @@ resource "google_cloud_run_v2_service" "web" {
     google_secret_manager_secret_iam_member.better_auth_secret_access,
     google_secret_manager_secret_iam_member.google_client_id_access,
     google_secret_manager_secret_iam_member.google_client_secret_access,
+    google_secret_manager_secret_iam_member.gemini_api_key_access,
+    google_secret_manager_secret_iam_member.firecrawl_api_key_access,
     google_secret_manager_secret_version.better_auth_secret,
     google_secret_manager_secret_version.google_client_id,
     google_secret_manager_secret_version.google_client_secret,
+    google_secret_manager_secret_version.gemini_api_key,
+    google_secret_manager_secret_version.firecrawl_api_key,
   ]
 }
 
@@ -467,4 +571,14 @@ output "google_client_id_secret_id" {
 output "google_client_secret_secret_id" {
   description = "Secret Manager secret_id holding GOOGLE_CLIENT_SECRET."
   value       = google_secret_manager_secret.google_client_secret.secret_id
+}
+
+output "gemini_api_key_secret_id" {
+  description = "Secret Manager secret_id holding GEMINI_API_KEY."
+  value       = google_secret_manager_secret.gemini_api_key.secret_id
+}
+
+output "firecrawl_api_key_secret_id" {
+  description = "Secret Manager secret_id holding FIRECRAWL_API_KEY."
+  value       = google_secret_manager_secret.firecrawl_api_key.secret_id
 }

@@ -33,5 +33,10 @@ auth_open_signup = false
 # (or pass TF_VAR_google_client_id / TF_VAR_google_client_secret at apply time).
 enable_google_auth = false
 
+# AI & scraping API keys (stored in Secret Manager; never commit real keys here)
+# Set to true after adding versions via `gcloud secrets versions add` (or pass TF_VAR_* at apply time).
+enable_gemini_api    = false
+enable_firecrawl_api = false
+
 # Optional: GCP Cloud Monitoring email alerts (Cloud Build failures/timeouts + Cloud Run ERROR logs)
 # alert_email = "you@example.com"

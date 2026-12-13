@@ -38,6 +38,14 @@ output "google_client_secret_secret_id" {
   value = module.web.google_client_secret_secret_id
 }
 
+output "gemini_api_key_secret_id" {
+  value = module.web.gemini_api_key_secret_id
+}
+
+output "firecrawl_api_key_secret_id" {
+  value = module.web.firecrawl_api_key_secret_id
+}
+
 output "media_bucket_name" {
   value = module.storage.bucket_name
 }

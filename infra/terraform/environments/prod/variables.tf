@@ -131,6 +131,32 @@ variable "google_client_secret" {
   default     = ""
 }
 
+variable "enable_gemini_api" {
+  description = "Mount GEMINI_API_KEY from Secret Manager into Cloud Run (enable after adding a secret version via gcloud or TF_VAR_gemini_api_key)."
+  type        = bool
+  default     = false
+}
+
+variable "gemini_api_key" {
+  description = "Optional Gemini API key (prefer passing via TF_VAR_gemini_api_key or `gcloud secrets versions add`)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "enable_firecrawl_api" {
+  description = "Mount FIRECRAWL_API_KEY from Secret Manager into Cloud Run (enable after adding a secret version via gcloud or TF_VAR_firecrawl_api_key)."
+  type        = bool
+  default     = false
+}
+
+variable "firecrawl_api_key" {
+  description = "Optional Firecrawl API key (prefer passing via TF_VAR_firecrawl_api_key or `gcloud secrets versions add`)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "alert_email" {
   description = "Optional email address for GCP Cloud Monitoring alerts (Cloud Build failures/timeouts and Cloud Run ERROR logs)."
   type        = string
