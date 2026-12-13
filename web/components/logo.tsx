@@ -1,7 +1,3 @@
-"use client";
-
-import { motion } from "motion/react";
-import { useId } from "react";
 import { cn } from "@/lib/cn";
 
 interface PrepAloudMarkProps {
@@ -9,15 +5,10 @@ interface PrepAloudMarkProps {
 }
 
 /**
- * PrepAloud Voice AI mark:
- * Sculptural 4-bar asymmetric soundwave cluster paired with a crisp
- * 4-point AI spark in a warm Sunset Amber → Electric Rose → Violet gradient.
- * Doubles as the living animated AI Interviewer avatar.
+ * PrepAloud Signal Crest (Concept F):
+ * Monochrome geometric P / A architectural monogram separated by a diagonal cut.
  */
 export function PrepAloudMark({ className }: PrepAloudMarkProps) {
-  const waveGrad = useId();
-  const sparkGrad = useId();
-
   return (
     <svg
       viewBox="0 0 40 40"
@@ -25,40 +16,13 @@ export function PrepAloudMark({ className }: PrepAloudMarkProps) {
       aria-hidden="true"
       className={cn("size-7 shrink-0", className)}
     >
-      <defs>
-        <linearGradient
-          id={waveGrad}
-          x1="5"
-          y1="7"
-          x2="35"
-          y2="33"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#FF9B42" />
-          <stop offset="50%" stopColor="#FF4769" />
-          <stop offset="100%" stopColor="#8B5CF6" />
-        </linearGradient>
-        <linearGradient
-          id={sparkGrad}
-          x1="26"
-          y1="6"
-          x2="35"
-          y2="16"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#FFB84D" />
-          <stop offset="100%" stopColor="#FF5E6C" />
-        </linearGradient>
-      </defs>
-
-      <rect x="6" y="15.5" width="5.2" height="11.5" rx="2.6" fill={`url(#${waveGrad})`} />
-      <rect x="13.4" y="7.5" width="5.2" height="25" rx="2.6" fill={`url(#${waveGrad})`} />
-      <rect x="20.8" y="12.5" width="5.2" height="17.5" rx="2.6" fill={`url(#${waveGrad})`} />
-      <rect x="28.2" y="18.5" width="5.2" height="8.5" rx="2.6" fill={`url(#${waveGrad})`} />
-
       <path
-        d="M30.8 6.5c.34 2.3 1.1 3.06 3.4 3.4-2.3.34-3.06 1.1-3.4 3.4-.34-2.3-1.1-3.06-3.4-3.4 2.3-.34 3.06-1.1 3.4-3.4Z"
-        fill={`url(#${sparkGrad})`}
+        d="M8 33V11C8 8.24 10.24 6 13 6H20.5C24.5 6 26.8 10.55 24.4 13.75L14.5 26.95V33H8Z"
+        className="fill-ink"
+      />
+      <path
+        d="M19.8 25.5L26.8 16.2C27.9 14.7 30.2 15.5 30.2 17.35V33H24.2V26.2L19.8 25.5Z"
+        className="fill-ink"
       />
     </svg>
   );
@@ -70,156 +34,66 @@ interface PrepAloudAvatarProps {
 }
 
 /**
- * Animated AI Interviewer Avatar built directly from the PrepAloud mark.
+ * GPU-composited AI Interviewer voice medallion.
+ * Runs CSS keyframe scaleY animations strictly while `speaking` is true,
+ * settling cleanly to rest with zero main-thread rAF loops when listening.
  */
 export function PrepAloudAvatar({
   speaking = true,
   className,
 }: PrepAloudAvatarProps) {
-  const waveGrad = useId();
-  const sparkGrad = useId();
-
   return (
     <div
+      data-speaking={speaking ? "true" : "false"}
       className={cn(
-        "relative flex size-20 items-center justify-center sm:size-28",
+        "relative flex size-16 items-center justify-center sm:size-20 md:size-22",
         className,
       )}
     >
-      {/* Living multi-hue vocal aura */}
-      <motion.span
+      {/* Pre-feathered Braun amber vocal aura (zero runtime filter: blur) */}
+      <span
         aria-hidden="true"
-        animate={
-          speaking
-            ? { scale: [1, 1.28, 1], opacity: [0.46, 0.16, 0.46] }
-            : { scale: 1.04, opacity: 0.18 }
-        }
-        transition={{ duration: 2.5, repeat: Infinity, ease: "easeInOut" }}
-        className="pointer-events-none absolute -inset-2 rounded-full bg-gradient-to-tr from-[#FF7A45]/45 via-[#F43F5E]/40 to-[#8B5CF6]/45 blur-2xl"
+        className="voice-aura pointer-events-none absolute -inset-5 rounded-full"
       />
 
-      {/* Sculpted dark velvet glass medallion */}
-      <div className="relative flex size-full items-center justify-center rounded-full border border-white/16 bg-gradient-to-b from-[#251A36]/95 to-[#150E22]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_20px_48px_-10px_rgba(244,63,94,0.48)] backdrop-blur-md">
-        <svg
-          viewBox="0 0 40 40"
-          fill="none"
+      {/* Recessed matte charcoal acoustic ring with warm amber hardware bars */}
+      <div
+        className={cn(
+          "relative flex size-full items-center justify-center rounded-full border transition-[border-color,background-color] duration-200 ease-[var(--ease-out)]",
+          speaking
+            ? "border-signal/35 bg-signal/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+            : "border-white/10 bg-white/[0.03]",
+        )}
+      >
+        <div
           aria-hidden="true"
-          className="size-[64%]"
+          className="flex h-[52%] items-center justify-center gap-[4px] sm:gap-[5px]"
         >
-          <defs>
-            <linearGradient
-              id={waveGrad}
-              x1="5"
-              y1="7"
-              x2="35"
-              y2="33"
-              gradientUnits="userSpaceOnUse"
-            >
-              <stop offset="0%" stopColor="#FFB057" />
-              <stop offset="50%" stopColor="#FF4F73" />
-              <stop offset="100%" stopColor="#A78BFA" />
-            </linearGradient>
-            <linearGradient
-              id={sparkGrad}
-              x1="26"
-              y1="6"
-              x2="35"
-              y2="16"
-              gradientUnits="userSpaceOnUse"
-            >
-              <stop offset="0%" stopColor="#FFE082" />
-              <stop offset="100%" stopColor="#FF7A59" />
-            </linearGradient>
-          </defs>
-
-          <motion.rect
-            x="6"
-            y="15.5"
-            width="5.2"
-            height="11.5"
-            rx="2.6"
-            fill={`url(#${waveGrad})`}
-            style={{ transformOrigin: "8.6px 21.25px" }}
-            animate={
-              speaking
-                ? { scaleY: [0.65, 1.32, 0.78, 1.15, 0.65] }
-                : { scaleY: 0.72 }
-            }
-            transition={{ duration: 1.3, repeat: Infinity, ease: "easeInOut" }}
+          <span
+            className={cn(
+              "voice-bar voice-bar--1 h-[44%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
+              speaking ? "bg-signal-bright" : "bg-white/40",
+            )}
           />
-          <motion.rect
-            x="13.4"
-            y="7.5"
-            width="5.2"
-            height="25"
-            rx="2.6"
-            fill={`url(#${waveGrad})`}
-            style={{ transformOrigin: "16px 20px" }}
-            animate={
-              speaking
-                ? { scaleY: [0.76, 1.08, 0.62, 1.02, 0.76] }
-                : { scaleY: 0.62 }
-            }
-            transition={{
-              duration: 1.12,
-              repeat: Infinity,
-              ease: "easeInOut",
-              delay: 0.1,
-            }}
+          <span
+            className={cn(
+              "voice-bar voice-bar--2 h-[96%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
+              speaking ? "bg-signal-bright" : "bg-white/40",
+            )}
           />
-          <motion.rect
-            x="20.8"
-            y="12.5"
-            width="5.2"
-            height="17.5"
-            rx="2.6"
-            fill={`url(#${waveGrad})`}
-            style={{ transformOrigin: "23.4px 21.25px" }}
-            animate={
-              speaking
-                ? { scaleY: [0.68, 1.24, 0.64, 1.16, 0.68] }
-                : { scaleY: 0.68 }
-            }
-            transition={{
-              duration: 1.38,
-              repeat: Infinity,
-              ease: "easeInOut",
-              delay: 0.2,
-            }}
+          <span
+            className={cn(
+              "voice-bar voice-bar--3 h-[64%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
+              speaking ? "bg-signal-bright" : "bg-white/40",
+            )}
           />
-          <motion.rect
-            x="28.2"
-            y="18.5"
-            width="5.2"
-            height="8.5"
-            rx="2.6"
-            fill={`url(#${waveGrad})`}
-            style={{ transformOrigin: "30.8px 22.75px" }}
-            animate={
-              speaking
-                ? { scaleY: [0.72, 1.4, 0.7, 1.22, 0.72] }
-                : { scaleY: 0.78 }
-            }
-            transition={{
-              duration: 1.22,
-              repeat: Infinity,
-              ease: "easeInOut",
-              delay: 0.28,
-            }}
+          <span
+            className={cn(
+              "voice-bar voice-bar--4 h-[34%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
+              speaking ? "bg-signal-bright" : "bg-white/40",
+            )}
           />
-
-          <motion.path
-            d="M30.8 6.5c.34 2.3 1.1 3.06 3.4 3.4-2.3.34-3.06 1.1-3.4 3.4-.34-2.3-1.1-3.06-3.4-3.4 2.3-.34 3.06-1.1 3.4-3.4Z"
-            fill={`url(#${sparkGrad})`}
-            style={{ transformOrigin: "30.8px 9.9px" }}
-            animate={
-              speaking
-                ? { scale: [0.9, 1.18, 0.9], opacity: [0.82, 1, 0.82] }
-                : { scale: 0.92, opacity: 0.65 }
-            }
-            transition={{ duration: 2.1, repeat: Infinity, ease: "easeInOut" }}
-          />
-        </svg>
+        </div>
       </div>
     </div>
   );
@@ -237,10 +111,13 @@ export function PrepAloudLogo({
   showWordmark = true,
 }: PrepAloudLogoProps) {
   return (
-    <span className={cn("inline-flex items-center gap-2.5", className)}>
+    <span className={cn("inline-flex items-center gap-2", className)}>
       <PrepAloudMark className={markClassName} />
       {showWordmark && (
-        <span className="font-sans text-[1.15rem] font-bold tracking-[-0.03em] text-ink">
+        <span
+          translate="no"
+          className="font-sans text-[1.1rem] font-semibold tracking-[-0.025em] text-ink"
+        >
           PrepAloud
         </span>
       )}

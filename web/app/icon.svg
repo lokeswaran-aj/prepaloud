@@ -1,20 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-  <defs>
-    <linearGradient id="pa-vibrant" x1="6" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF9B42" />
-      <stop offset="52%" stop-color="#FF4769" />
-      <stop offset="100%" stop-color="#8B5CF6" />
-    </linearGradient>
-  </defs>
-  <rect x="1" y="1" width="38" height="38" rx="11" fill="#161022" />
-  <!-- Organic 4-bar voice wave cluster -->
-  <rect x="8.5" y="16" width="4.4" height="10" rx="2.2" fill="url(#pa-vibrant)" />
-  <rect x="14.7" y="9.5" width="4.4" height="21" rx="2.2" fill="url(#pa-vibrant)" />
-  <rect x="20.9" y="13.5" width="4.4" height="15" rx="2.2" fill="url(#pa-vibrant)" />
-  <rect x="27.1" y="18.5" width="4.4" height="7.5" rx="2.2" fill="url(#pa-vibrant)" />
-  <!-- Crisp 4-point AI spark -->
-  <path
-    d="M29.4 7.8c.28 1.9.9 2.52 2.8 2.8-1.9.28-2.52.9-2.8 2.8-.28-1.9-.9-2.52-2.8-2.8 1.9-.28 2.52-.9 2.8-2.8Z"
-    fill="#FFB259"
-  />
+  <rect width="40" height="40" rx="10" fill="#141413" />
+  <g transform="translate(3.96 3.62) scale(0.84)">
+    <path
+      d="M8 33V11C8 8.24 10.24 6 13 6H20.5C24.5 6 26.8 10.55 24.4 13.75L14.5 26.95V33H8Z"
+      fill="#FFFFFF"
+    />
+    <path
+      d="M19.8 25.5L26.8 16.2C27.9 14.7 30.2 15.5 30.2 17.35V33H24.2V26.2L19.8 25.5Z"
+      fill="#FFFFFF"
+    />
+  </g>
 </svg>

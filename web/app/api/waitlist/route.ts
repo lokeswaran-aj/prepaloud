@@ -8,10 +8,73 @@ import {
 } from "@/lib/posthog-server";
 import { addToWaitlist, waitlistSubmissionSchema } from "@/lib/waitlist";
 
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 10;
+const MAX_TRACKED_KEYS = 2_000;
+
+const ipHits = new Map<string, number[]>();
+
+function getClientIp(request: Request): string {
+  const cfIp = request.headers.get("cf-connecting-ip");
+  if (cfIp) return cfIp.trim();
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  return request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+function checkRateLimit(ip: string, now: number): { allowed: boolean; retryAfterSec: number } {
+  if (ipHits.size > MAX_TRACKED_KEYS) {
+    for (const [key, timestamps] of ipHits) {
+      const recent = timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+      if (recent.length === 0) ipHits.delete(key);
+      else ipHits.set(key, recent);
+    }
+  }
+
+  const timestamps = (ipHits.get(ip) ?? []).filter(
+    (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
+  );
+
+  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const oldest = timestamps[0] ?? now;
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000),
+    );
+    ipHits.set(ip, timestamps);
+    return { allowed: false, retryAfterSec };
+  }
+
+  timestamps.push(now);
+  ipHits.set(ip, timestamps);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
 export async function POST(request: Request) {
   const startedAt = Date.now();
   const log = createRequestLogger(request);
   const posthogContext = extractPostHogRequestContext(request.headers);
+
+  const clientIp = getClientIp(request);
+  const limit = checkRateLimit(clientIp, startedAt);
+  if (!limit.allowed) {
+    log.warn("Waitlist submission rate limited", {
+      event: "waitlist.rate_limited",
+      status: 429,
+      retryAfterSec: limit.retryAfterSec,
+      durationMs: Date.now() - startedAt,
+    });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Too many attempts. Please wait a minute and try again.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(limit.retryAfterSec) },
+      },
+    );
+  }
   let body: unknown;
 
   try {
