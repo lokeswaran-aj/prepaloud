@@ -9,7 +9,7 @@
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "check": "pnpm lint && pnpm typecheck",
-    "db:up": "docker compose up -d postgres",
+    "db:up": "docker compose up -d",
     "db:down": "docker compose down",
     "db:generate": "pnpm --filter web db:generate",
     "db:migrate": "pnpm --filter web db:migrate",

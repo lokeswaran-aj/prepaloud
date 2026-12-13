@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
+  serverExternalPackages: ["@google-cloud/storage", "unpdf", "mammoth"],
   images: {
     qualities: [75, 92],
   },

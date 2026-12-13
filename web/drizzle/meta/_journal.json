@@ -15,6 +15,13 @@
       "when": 1797138667203,
       "tag": "0001_opposite_randall",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797153839092,
+      "tag": "0002_public_calypso",
+      "breakpoints": true
     }
   ]
 }

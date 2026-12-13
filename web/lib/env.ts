@@ -64,3 +64,49 @@ export function getAuthEnv() {
 export const clientEnv = clientEnvSchema.parse({
   NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
 });
+
+const storageEnvSchema = z.object({
+  GCS_BUCKET_NAME: z
+    .string()
+    .trim()
+    .min(1)
+    .default(
+      process.env.NODE_ENV === "production" ? "" : "prepaloud-media-local",
+    ),
+  STORAGE_EMULATOR_HOST: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.url().optional(),
+  ),
+});
+
+export function getStorageEnv() {
+  const parsed = storageEnvSchema.parse({
+    GCS_BUCKET_NAME: process.env.GCS_BUCKET_NAME,
+    STORAGE_EMULATOR_HOST: process.env.STORAGE_EMULATOR_HOST,
+  });
+
+  if (!parsed.GCS_BUCKET_NAME) {
+    throw new Error("GCS_BUCKET_NAME is required in production.");
+  }
+
+  return parsed;
+}
+
+const geminiEnvSchema = z.object({
+  GEMINI_API_KEY: z
+    .string()
+    .trim()
+    .min(1, "GEMINI_API_KEY is required for structured resume parsing."),
+  GEMINI_RESUME_MODEL: z
+    .string()
+    .trim()
+    .min(1)
+    .default("gemini-3.8-flash"),
+});
+
+export function getGeminiEnv() {
+  return geminiEnvSchema.parse({
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    GEMINI_RESUME_MODEL: process.env.GEMINI_RESUME_MODEL || undefined,
+  });
+}

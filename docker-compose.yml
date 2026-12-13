@@ -17,5 +17,24 @@ services:
       timeout: 5s
       retries: 10
 
+  gcs:
+    image: fsouza/fake-gcs-server:latest
+    container_name: prepaloud-gcs
+    restart: unless-stopped
+    command:
+      - "-scheme"
+      - "http"
+      - "-port"
+      - "4443"
+      - "-external-url"
+      - "http://localhost:4443"
+      - "-filesystem-root"
+      - "/storage"
+    ports:
+      - "${GCS_PORT:-4443}:4443"
+    volumes:
+      - gcs_data:/storage
+
 volumes:
   postgres_data:
+  gcs_data:

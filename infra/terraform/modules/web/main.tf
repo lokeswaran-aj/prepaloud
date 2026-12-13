@@ -306,6 +306,11 @@ resource "google_cloud_run_v2_service" "web" {
       }
 
       env {
+        name  = "GCS_BUCKET_NAME"
+        value = var.storage_bucket_name
+      }
+
+      env {
         name = "DATABASE_URL"
         value_source {
           secret_key_ref {
