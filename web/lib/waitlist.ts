@@ -1,28 +1,17 @@
 import { eq } from "drizzle-orm";
-import { z } from "zod";
 import { getDb } from "@/db";
 import { type WaitlistEntry, waitlist } from "@/db/schema";
+import {
+  type WaitlistSubmission,
+  waitlistEmailSchema,
+  waitlistSubmissionSchema,
+} from "@/lib/waitlist-schema";
 
-export const waitlistEmailSchema = z
-  .string({ error: "Please enter a valid email address." })
-  .trim()
-  .toLowerCase()
-  .max(254, "Email address is too long.")
-  .pipe(z.email("Please enter a valid email address."))
-  .refine(
-    (email) => (email.split("@")[0]?.length ?? 0) <= 64,
-    "Email address is too long.",
-  );
-
-export const waitlistSubmissionSchema = z.object({
-  email: waitlistEmailSchema,
-  source: z
-    .enum(["hero", "cta"], { error: "Invalid signup source." })
-    .optional()
-    .default("hero"),
-});
-
-export type WaitlistSubmission = z.infer<typeof waitlistSubmissionSchema>;
+export {
+  type WaitlistSubmission,
+  waitlistEmailSchema,
+  waitlistSubmissionSchema,
+};
 
 export async function addToWaitlist(
   input: WaitlistSubmission,

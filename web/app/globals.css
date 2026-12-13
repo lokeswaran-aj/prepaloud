@@ -1,67 +1,444 @@
 @import "tailwindcss";
 @import "@heroui/styles";
 
-:root {
-  --canvas: #fffcfa;
-  --surface: #ffffff;
-  --ink: #16111d;
-  --ink-muted: #5d556b;
-  --rule: #ece7f0;
-  --brand-coral: #ff6b3d;
-  --brand-rose: #f43f5e;
-  --brand-violet: #8b5cf6;
-  --brand-soft: #fff1f3;
-  --danger-ink: #e11d48;
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@layer theme {
+  :root {
+    --signal: oklch(0.752 0.145 72);
+    --signal-bright: oklch(0.785 0.142 74);
+    --signal-ink: oklch(0.55 0.13 68);
+    --danger: oklch(0.52 0.15 32);
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+
+  :root,
+  .light,
+  [data-theme="light"] {
+    color-scheme: light;
+    /* Bauhaus Studio chalk & matte graphite palette */
+    --background: oklch(0.958 0.005 90);
+    --foreground: oklch(0.185 0.003 90);
+    --surface: oklch(1 0 0);
+    --overlay: var(--surface);
+    --muted: oklch(0.452 0.008 90);
+    --border: oklch(0.885 0.008 90);
+    --separator: oklch(0.885 0.008 90);
+    --field-background: oklch(1 0 0);
+    --field-foreground: oklch(0.185 0.003 90);
+    --field-placeholder: oklch(0.51 0.01 90);
+
+    --accent: oklch(0.185 0.003 90);
+    --accent-foreground: oklch(0.985 0.004 90);
+    --focus: oklch(0.185 0.003 90);
+
+    --canvas: var(--background);
+    --ink: var(--foreground);
+    --ink-muted: var(--muted);
+    --rule: var(--border);
+    --danger-ink: oklch(0.48 0.155 32);
+
+    /* Dark Bauhaus studio call frame */
+    --stage-shell: oklch(0.175 0.003 90);
+    --stage-shell-border: oklch(0.265 0.004 90);
+    --stage-ai-bg: oklch(0.215 0.004 90);
+    --stage-ai-card: oklch(0.165 0.003 90);
+    --stage-candidate-bg: oklch(0.24 0.005 90);
+  }
+
+  .dark,
+  [data-theme="dark"] {
+    color-scheme: dark;
+    /* Obsidian Studio monochrome parity */
+    --background: oklch(0.155 0.003 90);
+    --foreground: oklch(0.962 0.005 90);
+    --surface: oklch(0.205 0.004 90);
+    --overlay: var(--surface);
+    --muted: oklch(0.68 0.006 90);
+    --border: oklch(0.285 0.005 90);
+    --separator: oklch(0.285 0.005 90);
+    --field-background: oklch(0.205 0.004 90);
+    --field-foreground: oklch(0.962 0.005 90);
+    --field-placeholder: oklch(0.6 0.006 90);
+
+    --accent: oklch(0.962 0.005 90);
+    --accent-foreground: oklch(0.155 0.003 90);
+    --focus: oklch(0.962 0.005 90);
+
+    --canvas: var(--background);
+    --ink: var(--foreground);
+    --ink-muted: var(--muted);
+    --rule: var(--border);
+    --danger-ink: oklch(0.74 0.14 34);
+
+    --stage-shell: oklch(0.185 0.003 90);
+    --stage-shell-border: oklch(0.275 0.005 90);
+    --stage-ai-bg: oklch(0.22 0.004 90);
+    --stage-ai-card: oklch(0.16 0.003 90);
+    --stage-candidate-bg: oklch(0.24 0.005 90);
+  }
 }
 
 @theme inline {
-  --font-sans: var(--font-jakarta);
+  --font-sans: var(--font-instrument-sans);
+  --font-serif: var(--font-instrument-serif);
   --font-mono: var(--font-jetbrains);
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
   --color-rule: var(--rule);
-  --color-brand-coral: var(--brand-coral);
-  --color-brand-rose: var(--brand-rose);
-  --color-brand-violet: var(--brand-violet);
-  --color-brand-soft: var(--brand-soft);
+  --color-signal: var(--signal);
+  --color-signal-bright: var(--signal-bright);
+  --color-signal-ink: var(--signal-ink);
   --color-danger-ink: var(--danger-ink);
+  --color-stage-shell: var(--stage-shell);
+  --color-stage-shell-border: var(--stage-shell-border);
+  --color-stage-ai-bg: var(--stage-ai-bg);
+  --color-stage-ai-card: var(--stage-ai-card);
+  --color-stage-candidate-bg: var(--stage-candidate-bg);
 }
 
-body {
-  background-color: var(--canvas);
-  color: var(--ink);
-  caret-color: var(--brand-rose);
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    caret-color: var(--foreground);
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--signal) 26%, transparent);
+    color: var(--foreground);
+  }
 }
 
-::selection {
-  background-color: color-mix(in oklab, var(--brand-rose) 18%, transparent);
-  color: var(--ink);
-}
-
-.hero-canvas-bg {
-  background-color: var(--canvas);
-  background-image:
-    radial-gradient(
-      ellipse 55% 44% at 24% 0%,
-      rgba(255, 118, 66, 0.13),
-      transparent 70%
-    ),
-    radial-gradient(
-      ellipse 55% 46% at 78% 2%,
-      rgba(139, 92, 246, 0.11),
+@layer components {
+  /* Calm matte chalk canvas with a whisper-quiet daylight lift — zero colorful mesh glow */
+  .hero-canvas-bg {
+    background-color: var(--background);
+    background-image: radial-gradient(
+      ellipse 72% 38% at 50% -12%,
+      oklch(1 0 0 / 0.52),
       transparent 72%
-    ),
-    radial-gradient(
-      ellipse 60% 38% at 50% 62%,
-      rgba(244, 63, 94, 0.065),
-      transparent 74%
-    ),
-    radial-gradient(
-      circle at 1px 1px,
-      rgba(22, 17, 29, 0.045) 1px,
-      transparent 0
     );
-  background-size: 100% 100%, 100% 100%, 100% 100%, 24px 24px;
+    background-repeat: no-repeat;
+  }
+
+  .dark .hero-canvas-bg,
+  [data-theme="dark"] .hero-canvas-bg {
+    background-image: none;
+  }
+
+  /* Choreographed GPU-composited page-load entrance (non-blocking SSR via backwards fill) */
+  @keyframes prepaloud-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes prepaloud-rise-lead {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 14px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes prepaloud-rise-support {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 9px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes prepaloud-rise-stage {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 16px, 0) scale(0.992);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  .hero-enter-chrome {
+    animation: prepaloud-fade-in 360ms var(--ease-out) 0ms backwards;
+  }
+
+  .hero-enter-lead {
+    animation: prepaloud-rise-lead 520ms var(--ease-out) 0ms backwards;
+  }
+
+  .hero-enter-sub {
+    animation: prepaloud-rise-support 460ms var(--ease-out) 70ms backwards;
+  }
+
+  .hero-enter-cta {
+    animation: prepaloud-rise-support 440ms var(--ease-out) 120ms backwards;
+  }
+
+  .hero-enter-stage {
+    animation: prepaloud-rise-stage 580ms var(--ease-out) 160ms backwards;
+  }
+
+  /* Tactile monochrome matte graphite CTA with subtle click sheen */
+  @keyframes prepaloud-cta-sheen {
+    from {
+      transform: translateX(-120%) skewX(-18deg);
+      opacity: 0;
+    }
+    25% {
+      opacity: 0.32;
+    }
+    to {
+      transform: translateX(220%) skewX(-18deg);
+      opacity: 0;
+    }
+  }
+
+  .button--brand {
+    --button-bg: var(--accent);
+    --button-fg: var(--accent-foreground);
+    position: relative;
+    overflow: hidden;
+    background-color: var(--accent);
+    color: var(--accent-foreground);
+    box-shadow:
+      0 1px 2px rgba(20, 20, 19, 0.14),
+      0 8px 20px -10px rgba(20, 20, 19, 0.34);
+    transition:
+      transform 140ms var(--ease-out),
+      background-color 150ms var(--ease-out),
+      box-shadow 150ms var(--ease-out);
+  }
+
+  .button--brand:focus-visible,
+  .button--brand[data-focus-visible="true"] {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .button--brand:is(:hover, [data-hovered="true"]):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]) {
+      background-color: color-mix(in oklab, var(--accent) 88%, var(--accent-foreground));
+      box-shadow:
+        0 2px 4px rgba(20, 20, 19, 0.16),
+        0 10px 24px -10px rgba(20, 20, 19, 0.42);
+    }
+
+    .button--brand:is(:hover, [data-hovered="true"]):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]) .cta-arrow {
+      transform: translateX(2px);
+    }
+  }
+
+  .button--brand:is(:active, [data-pressed="true"]):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]) {
+    transform: scale(0.975);
+  }
+
+  .cta-arrow {
+    transition: transform 150ms var(--ease-out);
+  }
+
+  .cta-sheen-active {
+    animation: prepaloud-cta-sheen 460ms var(--ease-out) forwards;
+  }
+
+  .input--waitlist {
+    --input-bg: var(--surface);
+    --input-bg-hover: var(--surface);
+    --input-bg-focus: var(--surface);
+    --field-border: transparent;
+    --field-border-hover: transparent;
+    --field-border-focus: transparent;
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--foreground);
+    box-shadow: none;
+  }
+
+  .input--waitlist:is(:hover, [data-hovered="true"]):not(:focus):not(:focus-visible) {
+    --input-bg: var(--surface);
+    background-color: transparent;
+    border-color: transparent;
+  }
+
+  .input--waitlist::placeholder {
+    color: var(--field-placeholder);
+    opacity: 1;
+  }
+
+  .input--waitlist:is(:focus, :focus-visible, [data-focused="true"], [data-focus-visible="true"]) {
+    outline: none;
+    border-color: transparent;
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  .input--waitlist:is(:autofill, :-webkit-autofill, :-webkit-autofill:hover, :-webkit-autofill:focus, :-webkit-autofill:active) {
+    -webkit-box-shadow: 0 0 0 1000px var(--surface) inset;
+    box-shadow: 0 0 0 1000px var(--surface) inset;
+    -webkit-text-fill-color: var(--foreground);
+    caret-color: var(--foreground);
+  }
+
+  @keyframes prepaloud-voice-bar-1 {
+    0%, 100% { transform: scaleY(0.66); }
+    28% { transform: scaleY(1.3); }
+    58% { transform: scaleY(0.76); }
+    82% { transform: scaleY(1.14); }
+  }
+
+  @keyframes prepaloud-voice-bar-2 {
+    0%, 100% { transform: scaleY(0.74); }
+    32% { transform: scaleY(1.08); }
+    64% { transform: scaleY(0.6); }
+    86% { transform: scaleY(1.02); }
+  }
+
+  @keyframes prepaloud-voice-bar-3 {
+    0%, 100% { transform: scaleY(0.68); }
+    30% { transform: scaleY(1.24); }
+    62% { transform: scaleY(0.64); }
+    84% { transform: scaleY(1.16); }
+  }
+
+  @keyframes prepaloud-voice-bar-4 {
+    0%, 100% { transform: scaleY(0.72); }
+    34% { transform: scaleY(1.36); }
+    66% { transform: scaleY(0.7); }
+    88% { transform: scaleY(1.2); }
+  }
+
+  @keyframes prepaloud-aura-breathe {
+    0%, 100% {
+      transform: scale(1);
+      opacity: 0.42;
+    }
+    50% {
+      transform: scale(1.16);
+      opacity: 0.16;
+    }
+  }
+
+  @keyframes prepaloud-mic-meter {
+    0%, 100% { transform: scaleY(0.38); }
+    45% { transform: scaleY(1); }
+    75% { transform: scaleY(0.55); }
+  }
+
+  .voice-bar {
+    transform-origin: center;
+    transform: scaleY(0.72);
+    transition: transform 240ms var(--ease-out);
+    will-change: transform;
+  }
+
+  [data-speaking="true"] .voice-bar--1 {
+    animation: prepaloud-voice-bar-1 620ms ease-in-out -140ms infinite;
+  }
+
+  [data-speaking="true"] .voice-bar--2 {
+    animation: prepaloud-voice-bar-2 520ms ease-in-out -280ms infinite;
+  }
+
+  [data-speaking="true"] .voice-bar--3 {
+    animation: prepaloud-voice-bar-3 680ms ease-in-out -90ms infinite;
+  }
+
+  [data-speaking="true"] .voice-bar--4 {
+    animation: prepaloud-voice-bar-4 560ms ease-in-out -210ms infinite;
+  }
+
+  /* Subtle Braun warm-amber acoustic aura (strictly inside dark call stage) */
+  .voice-aura {
+    background-image: radial-gradient(
+      circle at center,
+      oklch(0.752 0.145 72 / 0.34) 0%,
+      oklch(0.752 0.145 72 / 0.12) 46%,
+      transparent 74%
+    );
+    opacity: 0.14;
+    transform: scale(1.02);
+    transition:
+      opacity 260ms var(--ease-out),
+      transform 260ms var(--ease-out);
+  }
+
+  [data-speaking="true"] .voice-aura {
+    animation: prepaloud-aura-breathe 2.2s ease-in-out infinite;
+  }
+
+  .mic-meter-bar {
+    transform-origin: center bottom;
+    transform: scaleY(0.45);
+    transition: transform 180ms var(--ease-out);
+  }
+
+  [data-active="true"] .mic-meter-bar--1 {
+    animation: prepaloud-mic-meter 520ms ease-in-out -100ms infinite;
+  }
+
+  [data-active="true"] .mic-meter-bar--2 {
+    animation: prepaloud-mic-meter 440ms ease-in-out -220ms infinite;
+  }
+
+  [data-active="true"] .mic-meter-bar--3 {
+    animation: prepaloud-mic-meter 580ms ease-in-out -50ms infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-enter-chrome,
+    .hero-enter-lead,
+    .hero-enter-sub,
+    .hero-enter-cta,
+    .hero-enter-stage,
+    .button--brand,
+    .cta-arrow,
+    .cta-sheen-active,
+    .voice-bar,
+    .voice-aura,
+    .mic-meter-bar {
+      transition: none !important;
+      animation: none !important;
+    }
+
+    [data-speaking="true"] .voice-bar--1,
+    [data-speaking="true"] .voice-bar--2,
+    [data-speaking="true"] .voice-bar--3,
+    [data-speaking="true"] .voice-bar--4,
+    [data-speaking="true"] .voice-aura,
+    [data-active="true"] .mic-meter-bar--1,
+    [data-active="true"] .mic-meter-bar--2,
+    [data-active="true"] .mic-meter-bar--3 {
+      animation: none !important;
+    }
+
+    [data-speaking="true"] .voice-aura {
+      opacity: 0.3;
+    }
+  }
 }

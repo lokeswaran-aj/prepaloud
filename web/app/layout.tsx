@@ -1,12 +1,23 @@
-import type { Metadata } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import {
+  Instrument_Sans,
+  Instrument_Serif,
+  JetBrains_Mono,
+} from "next/font/google";
 import { clientEnv } from "@/lib/env";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
+const instrumentSans = Instrument_Sans({
+  variable: "--font-instrument-sans",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
+});
+
+const instrumentSerif = Instrument_Serif({
+  variable: "--font-instrument-serif",
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -17,11 +28,25 @@ const jetbrainsMono = JetBrains_Mono({
 
 const siteTitle = "PrepAloud — Practice Interviews Out Loud";
 const siteDescription =
-  "Practice technical and behavioral interviews in a live voice call with an AI interviewer. Join the waitlist for early access.";
+  "Live voice AI mock interviews for software engineers — rehearse system design, coding trade-offs, and behavioral rounds with real-time follow-ups.";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f3f2ee" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d0d0e" },
+  ],
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(clientEnv.NEXT_PUBLIC_APP_URL),
-  title: siteTitle,
+  title: {
+    default: siteTitle,
+    template: "%s — PrepAloud",
+  },
   description: siteDescription,
   openGraph: {
     title: siteTitle,
@@ -42,9 +67,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${plusJakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      suppressHydrationWarning
+      className={`${instrumentSans.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-canvas text-ink font-sans">
+      <body className="min-h-full bg-background text-foreground font-sans">
         {children}
       </body>
     </html>
