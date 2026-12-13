@@ -25,3 +25,10 @@ cloudflare_proxied    = false
 
 # Optional: Google Cloud Build 2nd-gen GitHub connection ID (creates PR CI + manually-approved deploy triggers)
 # cloudbuild_github_connection_id = "prepaloud-github"
+
+# Authentication (Better Auth + Google OAuth)
+# Keep auth_open_signup = false while in invite-only waitlist mode.
+auth_open_signup = false
+# Set enable_google_auth = true after adding versions to the Secret Manager secrets
+# (or pass TF_VAR_google_client_id / TF_VAR_google_client_secret at apply time).
+enable_google_auth = false

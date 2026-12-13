@@ -26,6 +26,18 @@ output "database_url_secret_id" {
   value = module.database.database_url_secret_id
 }
 
+output "better_auth_secret_id" {
+  value = module.web.better_auth_secret_id
+}
+
+output "google_client_id_secret_id" {
+  value = module.web.google_client_id_secret_id
+}
+
+output "google_client_secret_secret_id" {
+  value = module.web.google_client_secret_secret_id
+}
+
 output "media_bucket_name" {
   value = module.storage.bucket_name
 }

@@ -73,6 +73,32 @@ variable "max_instance_count" {
   default     = 10
 }
 
+variable "auth_open_signup" {
+  description = "Set true when launching publicly to allow any Google account to sign up without a waitlist invite."
+  type        = bool
+  default     = false
+}
+
+variable "enable_google_auth" {
+  description = "Mount GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET from Secret Manager into Cloud Run (enable after adding secret versions or setting google_client_id/google_client_secret)."
+  type        = bool
+  default     = false
+}
+
+variable "google_client_id" {
+  description = "Optional Google OAuth 2.0 Client ID. When provided, Terraform creates a Secret Manager version and mounts it into Cloud Run."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = "Optional Google OAuth 2.0 Client Secret. When provided, Terraform creates a Secret Manager version and mounts it into Cloud Run."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 # Dedicated least-privilege Service Account for the web app & migration job
 resource "google_service_account" "web" {
   project      = var.project_id
@@ -97,6 +123,82 @@ resource "google_storage_bucket_iam_member" "media_access" {
   bucket = var.storage_bucket_name
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.web.email}"
+}
+
+# Better Auth signing secret (auto-generated and stored in Secret Manager)
+resource "random_password" "better_auth_secret" {
+  length  = 48
+  special = false
+}
+
+resource "google_secret_manager_secret" "better_auth_secret" {
+  project   = var.project_id
+  secret_id = "prepaloud-better-auth-secret-${var.environment}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "better_auth_secret" {
+  secret      = google_secret_manager_secret.better_auth_secret.id
+  secret_data = random_password.better_auth_secret.result
+}
+
+resource "google_secret_manager_secret_iam_member" "better_auth_secret_access" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.better_auth_secret.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
+# Google OAuth 2.0 credentials (populate via TF_VAR_* or `gcloud secrets versions add`)
+resource "google_secret_manager_secret" "google_client_id" {
+  project   = var.project_id
+  secret_id = "prepaloud-google-client-id-${var.environment}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "google_client_id" {
+  count       = var.google_client_id != "" ? 1 : 0
+  secret      = google_secret_manager_secret.google_client_id.id
+  secret_data = var.google_client_id
+}
+
+resource "google_secret_manager_secret_iam_member" "google_client_id_access" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.google_client_id.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
+resource "google_secret_manager_secret" "google_client_secret" {
+  project   = var.project_id
+  secret_id = "prepaloud-google-client-secret-${var.environment}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "google_client_secret" {
+  count       = var.google_client_secret != "" ? 1 : 0
+  secret      = google_secret_manager_secret.google_client_secret.id
+  secret_data = var.google_client_secret
+}
+
+resource "google_secret_manager_secret_iam_member" "google_client_secret_access" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.google_client_secret.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
+locals {
+  mount_google_auth_secrets = var.enable_google_auth || (var.google_client_id != "" && var.google_client_secret != "")
 }
 
 resource "google_cloud_run_v2_service" "web" {
@@ -140,6 +242,52 @@ resource "google_cloud_run_v2_service" "web" {
       env {
         name  = "NEXT_PUBLIC_APP_URL"
         value = var.app_url
+      }
+
+      env {
+        name  = "BETTER_AUTH_URL"
+        value = var.app_url
+      }
+
+      env {
+        name  = "AUTH_OPEN_SIGNUP"
+        value = tostring(var.auth_open_signup)
+      }
+
+      env {
+        name = "BETTER_AUTH_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.better_auth_secret.secret_id
+            version = "latest"
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.mount_google_auth_secrets ? [1] : []
+        content {
+          name = "GOOGLE_CLIENT_ID"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.google_client_id.secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.mount_google_auth_secrets ? [1] : []
+        content {
+          name = "GOOGLE_CLIENT_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.google_client_secret.secret_id
+              version = "latest"
+            }
+          }
+        }
       }
 
       env {
@@ -206,6 +354,12 @@ resource "google_cloud_run_v2_service" "web" {
   depends_on = [
     google_project_iam_member.cloudsql_client,
     google_secret_manager_secret_iam_member.database_url_access,
+    google_secret_manager_secret_iam_member.better_auth_secret_access,
+    google_secret_manager_secret_iam_member.google_client_id_access,
+    google_secret_manager_secret_iam_member.google_client_secret_access,
+    google_secret_manager_secret_version.better_auth_secret,
+    google_secret_manager_secret_version.google_client_id,
+    google_secret_manager_secret_version.google_client_secret,
   ]
 }
 
@@ -269,6 +423,12 @@ resource "google_cloud_run_v2_job" "db_migrate" {
   depends_on = [
     google_project_iam_member.cloudsql_client,
     google_secret_manager_secret_iam_member.database_url_access,
+    google_secret_manager_secret_iam_member.better_auth_secret_access,
+    google_secret_manager_secret_iam_member.google_client_id_access,
+    google_secret_manager_secret_iam_member.google_client_secret_access,
+    google_secret_manager_secret_version.better_auth_secret,
+    google_secret_manager_secret_version.google_client_id,
+    google_secret_manager_secret_version.google_client_secret,
   ]
 }
 
@@ -287,4 +447,19 @@ output "service_account_email" {
 
 output "migrate_job_name" {
   value = length(google_cloud_run_v2_job.db_migrate) > 0 ? google_cloud_run_v2_job.db_migrate[0].name : null
+}
+
+output "better_auth_secret_id" {
+  description = "Secret Manager secret_id holding BETTER_AUTH_SECRET."
+  value       = google_secret_manager_secret.better_auth_secret.secret_id
+}
+
+output "google_client_id_secret_id" {
+  description = "Secret Manager secret_id holding GOOGLE_CLIENT_ID."
+  value       = google_secret_manager_secret.google_client_id.secret_id
+}
+
+output "google_client_secret_secret_id" {
+  description = "Secret Manager secret_id holding GOOGLE_CLIENT_SECRET."
+  value       = google_secret_manager_secret.google_client_secret.secret_id
 }

@@ -104,3 +104,29 @@ variable "cloudbuild_github_connection_id" {
   type        = string
   default     = ""
 }
+
+variable "auth_open_signup" {
+  description = "Set true when launching publicly to allow any Google account to sign up without a waitlist invite."
+  type        = bool
+  default     = false
+}
+
+variable "enable_google_auth" {
+  description = "Mount GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET from Secret Manager into Cloud Run (enable after adding secret versions via gcloud or TF_VAR_*)."
+  type        = bool
+  default     = false
+}
+
+variable "google_client_id" {
+  description = "Optional Google OAuth 2.0 Client ID (prefer passing via TF_VAR_google_client_id or `gcloud secrets versions add`)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = "Optional Google OAuth 2.0 Client Secret (prefer passing via TF_VAR_google_client_secret or `gcloud secrets versions add`)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
