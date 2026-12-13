@@ -150,8 +150,14 @@ export interface ScrapedJobPage {
 
 export async function scrapeJobUrlWithFirecrawl(
   url: string,
+  signal?: AbortSignal,
 ): Promise<ScrapedJobPage> {
   const { FIRECRAWL_API_KEY } = getFirecrawlEnv();
+
+  const timeoutSignal = AbortSignal.timeout(FIRECRAWL_REQUEST_TIMEOUT_MS);
+  const combinedSignal = signal
+    ? AbortSignal.any([timeoutSignal, signal])
+    : timeoutSignal;
 
   let response: Response;
   try {
@@ -167,9 +173,12 @@ export async function scrapeJobUrlWithFirecrawl(
         onlyMainContent: true,
         timeout: 25_000,
       }),
-      signal: AbortSignal.timeout(FIRECRAWL_REQUEST_TIMEOUT_MS),
+      signal: combinedSignal,
     });
   } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
     const isTimeout =
       error instanceof Error &&
       (error.name === "TimeoutError" || error.name === "AbortError");

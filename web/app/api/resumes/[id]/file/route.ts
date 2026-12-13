@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
+import { noStoreJson } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { logger } from "@/lib/logger";
 import { getUserResumeById } from "@/lib/resumes";
@@ -14,17 +14,17 @@ interface RouteContext {
 export async function GET(request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid resume ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid resume ID." }, { status: 400 });
   }
 
   const row = await getUserResumeById(session.user.id, id);
   if (!row) {
-    return NextResponse.json({ error: "Resume not found." }, { status: 404 });
+    return noStoreJson({ error: "Resume not found." }, { status: 404 });
   }
 
   let buffer: Buffer;
@@ -37,7 +37,7 @@ export async function GET(request: Request, context: RouteContext) {
       resumeId: id,
       error,
     });
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Unable to load resume file from storage." },
       { status: 500 },
     );

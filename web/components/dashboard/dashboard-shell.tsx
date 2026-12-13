@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   SidebarUserMenu,
   type SidebarUser,
@@ -19,6 +19,7 @@ import {
 import { PrepAloudLogo } from "@/components/logo";
 import { authClient } from "@/lib/auth-client";
 import { cn } from "@/lib/cn";
+import { clearAllLiveResources } from "@/lib/live-resource";
 
 export type DashboardUser = SidebarUser;
 
@@ -125,7 +126,6 @@ function SidebarContent({
 
 export function DashboardShell({ user, children }: DashboardShellProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
@@ -144,8 +144,10 @@ export function DashboardShell({ user, children }: DashboardShellProps) {
     setIsSigningOut(true);
     try {
       await authClient.signOut();
-      router.push("/sign-in");
-      router.refresh();
+      clearAllLiveResources();
+      // Full navigation clears Next.js `<Activity>` preserved route trees across sessions
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/sign-in");
     } finally {
       setIsSigningOut(false);
     }

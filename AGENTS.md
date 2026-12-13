@@ -19,6 +19,15 @@ Voice AI mock interview platform.
 - `pnpm db:up` / `pnpm db:down` — start/stop local PostgreSQL via Docker Compose
 - `pnpm db:generate` / `pnpm db:migrate` / `pnpm db:push` / `pnpm db:studio` — Drizzle ORM schema & migration commands
 
+## Dashboard Data Freshness & Next.js 16 `<Activity>` Rules
+
+`web/next.config.ts` enables `cacheComponents: true` and `partialPrefetching: true`. In Next.js 16, visited routes stay mounted under React `<Activity mode="hidden">` instead of unmounting, so plain `useState(initialData)` will serve stale data when navigating back and forth between dashboard pages. Follow these rules for all current and future dashboard APIs/pages (Resumes, Jobs, Sessions, etc.):
+
+- **Shared live client state**: Never copy server-passed lists into isolated `useState(initialData)`. Subscribe via `useLiveResource` (`web/lib/live-resource.ts`) / `web/lib/use-dashboard-resources.ts` so all visible and `<Activity>`-hidden routes stay in sync instantaneously and revalidate on `<Activity>` show & tab focus.
+- **API response headers & revalidation**: Use `noStoreJson` (`Cache-Control: private, no-store`) and call `revalidateDashboardRoutes()` after mutations (`web/lib/api-response.ts`), and call `router.refresh()` in client mutation handlers.
+- **Transient UI cleanup**: Reset open modals, popovers, and transient error banners in `useLayoutEffect` cleanup so they don't reappear when `<Activity>` restores a hidden route.
+- **File previews**: Never point an `<iframe>` directly at an authenticated API route that can return JSON errors; fetch with `cache: "no-store"`, verify `response.ok` and `Content-Type`, and render via a Blob URL with a clean error fallback.
+
 ## Notes
 
 - Keep Next.js-specific agent instructions in `web/AGENTS.md` intact.

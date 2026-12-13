@@ -1,8 +1,9 @@
 import { and, eq } from "drizzle-orm";
-import { after, NextResponse } from "next/server";
+import { after } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { jobPostings } from "@/db/schema";
+import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { getFirecrawlEnv } from "@/lib/env";
 import { processJobInBackground } from "@/lib/job-parser";
@@ -17,17 +18,17 @@ interface RouteContext {
 export async function POST(_request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid job ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid job ID." }, { status: 400 });
   }
 
   const existing = await getUserJobById(session.user.id, id);
   if (!existing) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Job posting not found." },
       { status: 404 },
     );
@@ -38,7 +39,7 @@ export async function POST(_request: Request, context: RouteContext) {
     try {
       getFirecrawlEnv();
     } catch {
-      return NextResponse.json(
+      return noStoreJson(
         {
           error:
             "Job link import is not configured right now. Paste the job description directly instead.",
@@ -60,6 +61,8 @@ export async function POST(_request: Request, context: RouteContext) {
     )
     .returning();
 
+  revalidateDashboardRoutes();
+
   after(() =>
     processJobInBackground({
       jobId: updated.id,
@@ -70,5 +73,5 @@ export async function POST(_request: Request, context: RouteContext) {
     }),
   );
 
-  return NextResponse.json({ job: serializeJob(updated) }, { status: 202 });
+  return noStoreJson({ job: serializeJob(updated) }, { status: 202 });
 }

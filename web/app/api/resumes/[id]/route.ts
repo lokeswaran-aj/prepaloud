@@ -1,10 +1,11 @@
-import { NextResponse } from "next/server";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { resumes } from "@/db/schema";
+import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { logger } from "@/lib/logger";
+import { cancelBackgroundTask, resumeTaskKey } from "@/lib/parse-cancellation";
 import { getUserResumeById, serializeResume } from "@/lib/resumes";
 import { deleteResumeObject } from "@/lib/storage";
 
@@ -26,43 +27,43 @@ interface RouteContext {
 export async function GET(_request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid resume ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid resume ID." }, { status: 400 });
   }
 
   const row = await getUserResumeById(session.user.id, id);
   if (!row) {
-    return NextResponse.json({ error: "Resume not found." }, { status: 404 });
+    return noStoreJson({ error: "Resume not found." }, { status: 404 });
   }
 
-  return NextResponse.json({ resume: serializeResume(row) });
+  return noStoreJson({ resume: serializeResume(row) });
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid resume ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid resume ID." }, { status: 400 });
   }
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+    return noStoreJson({ error: "Invalid JSON body." }, { status: 400 });
   }
 
   const parsed = patchResumeSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: parsed.error.issues[0]?.message ?? "Invalid update payload." },
       { status: 400 },
     );
@@ -70,7 +71,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const existing = await getUserResumeById(session.user.id, id);
   if (!existing) {
-    return NextResponse.json({ error: "Resume not found." }, { status: 404 });
+    return noStoreJson({ error: "Resume not found." }, { status: 404 });
   }
 
   const db = getDb();
@@ -95,26 +96,27 @@ export async function PATCH(request: Request, context: RouteContext) {
   });
 
   if (!updated) {
-    return NextResponse.json({ error: "Resume not found." }, { status: 404 });
+    return noStoreJson({ error: "Resume not found." }, { status: 404 });
   }
 
-  return NextResponse.json({ resume: serializeResume(updated) });
+  revalidateDashboardRoutes();
+  return noStoreJson({ resume: serializeResume(updated) });
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid resume ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid resume ID." }, { status: 400 });
   }
 
   const existing = await getUserResumeById(session.user.id, id);
   if (!existing) {
-    return NextResponse.json({ error: "Resume not found." }, { status: 404 });
+    return noStoreJson({ error: "Resume not found." }, { status: 404 });
   }
 
   const db = getDb();
@@ -140,6 +142,9 @@ export async function DELETE(_request: Request, context: RouteContext) {
     }
   });
 
+  // Abort any in-flight Gemini parse on this instance immediately
+  cancelBackgroundTask(resumeTaskKey(id));
+
   try {
     await deleteResumeObject(existing.storageKey);
   } catch (error) {
@@ -151,5 +156,6 @@ export async function DELETE(_request: Request, context: RouteContext) {
     });
   }
 
-  return NextResponse.json({ deleted: true });
+  revalidateDashboardRoutes();
+  return noStoreJson({ deleted: true });
 }

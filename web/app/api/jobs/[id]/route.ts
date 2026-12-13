@@ -1,12 +1,13 @@
 import { and, eq } from "drizzle-orm";
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { jobPostings } from "@/db/schema";
+import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { updateJobSchema } from "@/lib/job-schema";
 import { getUserJobById, serializeJob } from "@/lib/jobs";
 import { logger } from "@/lib/logger";
+import { cancelBackgroundTask, jobTaskKey } from "@/lib/parse-cancellation";
 
 const idParamSchema = z.uuid();
 
@@ -17,41 +18,41 @@ interface RouteContext {
 export async function GET(_request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid job ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid job ID." }, { status: 400 });
   }
 
   const row = await getUserJobById(session.user.id, id);
   if (!row) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Job posting not found." },
       { status: 404 },
     );
   }
 
-  return NextResponse.json({ job: serializeJob(row) });
+  return noStoreJson({ job: serializeJob(row) });
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid job ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid job ID." }, { status: 400 });
   }
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Request body must be valid JSON." },
       { status: 400 },
     );
@@ -60,7 +61,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   const parsed = updateJobSchema.safeParse(body);
   if (!parsed.success) {
     const firstIssue = parsed.error.issues[0];
-    return NextResponse.json(
+    return noStoreJson(
       { error: firstIssue?.message ?? "Invalid update payload." },
       { status: 400 },
     );
@@ -68,7 +69,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const existing = await getUserJobById(session.user.id, id);
   if (!existing) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Job posting not found." },
       { status: 404 },
     );
@@ -94,18 +95,19 @@ export async function PATCH(request: Request, context: RouteContext) {
     )
     .returning();
 
-  return NextResponse.json({ job: serializeJob(updated) });
+  revalidateDashboardRoutes();
+  return noStoreJson({ job: serializeJob(updated) });
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
   const session = await getServerSession();
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
   if (!idParamSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid job ID." }, { status: 400 });
+    return noStoreJson({ error: "Invalid job ID." }, { status: 400 });
   }
 
   const db = getDb();
@@ -117,11 +119,16 @@ export async function DELETE(_request: Request, context: RouteContext) {
     .returning();
 
   if (!deleted) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Job posting not found." },
       { status: 404 },
     );
   }
+
+  // Abort any in-flight Firecrawl scrape or Gemini extraction on this instance immediately
+  cancelBackgroundTask(jobTaskKey(id));
+
+  revalidateDashboardRoutes();
 
   logger.info("Job posting deleted", {
     event: "job.deleted",
@@ -129,5 +136,5 @@ export async function DELETE(_request: Request, context: RouteContext) {
     jobId: id,
   });
 
-  return NextResponse.json({ deletedId: id });
+  return noStoreJson({ deletedId: id });
 }

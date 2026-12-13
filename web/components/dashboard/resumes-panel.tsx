@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Eye,
@@ -9,12 +9,14 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { ResumePreviewModal } from "@/components/dashboard/resume-preview-modal";
 import { cn } from "@/lib/cn";
 import {
   MAX_RESUME_BYTES,
   type ResumeListItem,
 } from "@/lib/resume-schema";
+import { useLiveResumes } from "@/lib/use-dashboard-resources";
 
 interface ResumesPanelProps {
   initialResumes: ResumeListItem[];
@@ -51,36 +53,29 @@ function summarizeParsed(resume: ResumeListItem): string | null {
 }
 
 export function ResumesPanel({ initialResumes }: ResumesPanelProps) {
+  const router = useRouter();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [resumes, setResumes] = useState<ResumeListItem[]>(initialResumes);
+  const {
+    data: resumes,
+    setData: setResumes,
+    refresh: refreshResumes,
+  } = useLiveResumes(initialResumes);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
 
-  const hasProcessing = resumes.some((r) => r.parseStatus === "processing");
   const activePreview =
     previewId ? (resumes.find((r) => r.id === previewId) ?? null) : null;
 
-  const fetchResumes = useCallback(async () => {
-    try {
-      const response = await fetch("/api/resumes", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = (await response.json()) as { resumes: ResumeListItem[] };
-      setResumes(data.resumes);
-    } catch {
-      // Ignore transient poll errors; next tick will retry
-    }
+  // Reset transient modal/error UI when Next.js `<Activity>` hides this route
+  useLayoutEffect(() => {
+    return () => {
+      setPreviewId(null);
+      setError(null);
+    };
   }, []);
-
-  useEffect(() => {
-    if (!hasProcessing) return;
-    const interval = window.setInterval(() => {
-      void fetchResumes();
-    }, 3_000);
-    return () => window.clearInterval(interval);
-  }, [hasProcessing, fetchResumes]);
 
   async function uploadFile(file: File) {
     setError(null);
@@ -115,6 +110,7 @@ export function ResumesPanel({ initialResumes }: ResumesPanelProps) {
         const next = [uploaded, ...prev];
         return next.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
       });
+      router.refresh();
     } catch {
       setError("Network error while uploading. Please try again.");
     } finally {
@@ -164,6 +160,7 @@ export function ResumesPanel({ initialResumes }: ResumesPanelProps) {
           .map((item) => ({ ...item, isDefault: item.id === id }))
           .sort((a, b) => Number(b.isDefault) - Number(a.isDefault)),
       );
+      router.refresh();
     } finally {
       setBusyId(null);
     }
@@ -188,7 +185,9 @@ export function ResumesPanel({ initialResumes }: ResumesPanelProps) {
       if (previewId === id) {
         setPreviewId(null);
       }
-      await fetchResumes();
+      setResumes((prev) => prev.filter((item) => item.id !== id));
+      await refreshResumes();
+      router.refresh();
     } finally {
       setBusyId(null);
     }
@@ -215,6 +214,7 @@ export function ResumesPanel({ initialResumes }: ResumesPanelProps) {
       setResumes((prev) =>
         prev.map((item) => (item.id === id ? updated : item)),
       );
+      router.refresh();
     } finally {
       setBusyId(null);
     }
