@@ -32,3 +32,6 @@ auth_open_signup = false
 # Set enable_google_auth = true after adding versions to the Secret Manager secrets
 # (or pass TF_VAR_google_client_id / TF_VAR_google_client_secret at apply time).
 enable_google_auth = false
+
+# Optional: GCP Cloud Monitoring email alerts (Cloud Build failures/timeouts + Cloud Run ERROR logs)
+# alert_email = "you@example.com"

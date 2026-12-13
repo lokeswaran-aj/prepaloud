@@ -3,6 +3,7 @@ locals {
     "run.googleapis.com",
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
+    "monitoring.googleapis.com",
     "apikeys.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "sqladmin.googleapis.com",
@@ -109,5 +110,20 @@ module "cloud_build" {
     google_project_service.apis,
     module.artifact_registry,
     module.web,
+  ]
+}
+
+module "alerts" {
+  source           = "../../modules/alerts"
+  project_id       = var.project_id
+  region           = var.region
+  environment      = var.environment
+  alert_email      = var.alert_email
+  web_service_name = module.web.service_name
+
+  depends_on = [
+    google_project_service.apis,
+    module.web,
+    module.cloud_build,
   ]
 }
