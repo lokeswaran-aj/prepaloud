@@ -4,5 +4,6 @@ packages:
 allowBuilds:
   core-js: false
   esbuild: true
+  protobufjs: false
   sharp: false
   unrs-resolver: false

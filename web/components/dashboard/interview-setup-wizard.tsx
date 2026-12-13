@@ -1,10 +1,23 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, Mic, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Eye,
+  Loader2,
+  Mic,
+  RefreshCw,
+  Upload,
+} from "lucide-react";
 import Link from "next/link";
 import { AudioDeviceCheck } from "@/components/dashboard/audio-device-check";
+import { ResumePreviewModal } from "@/components/dashboard/resume-preview-modal";
 import { cn } from "@/lib/cn";
+import {
+  MAX_RESUME_BYTES,
+  type ResumeListItem,
+} from "@/lib/resume-schema";
 
 type StepNumber = 1 | 2 | 3;
 
@@ -15,12 +28,27 @@ const STEPS = [
   { num: 4, label: "4. Interview" },
 ] as const;
 
-export function InterviewSetupWizard() {
+interface InterviewSetupWizardProps {
+  initialResumes: ResumeListItem[];
+}
+
+export function InterviewSetupWizard({
+  initialResumes,
+}: InterviewSetupWizardProps) {
   const [step, setStep] = useState<StepNumber>(1);
 
-  // Step 1 — Resume
+  // Step 1 — Resume selection & inline upload
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [resumeFileName, setResumeFileName] = useState<string | null>(null);
+  const [resumes, setResumes] = useState<ResumeListItem[]>(initialResumes);
+  const [selectedResumeId, setSelectedResumeId] = useState<string | null>(
+    () =>
+      initialResumes.find((r) => r.isDefault)?.id ??
+      initialResumes[0]?.id ??
+      null,
+  );
+  const [isUploading, setIsUploading] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [isReparsing, setIsReparsing] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
 
   // Step 2 — Job description
@@ -33,16 +61,114 @@ export function InterviewSetupWizard() {
   const [micReady, setMicReady] = useState(false);
   const [roomNotice, setRoomNotice] = useState<string | null>(null);
 
-  function handleResumeSelect(event: React.ChangeEvent<HTMLInputElement>) {
+  const selectedResume =
+    resumes.find((r) => r.id === selectedResumeId) ?? null;
+  const activePreview =
+    previewId ? (resumes.find((r) => r.id === previewId) ?? null) : null;
+  const hasProcessing = resumes.some((r) => r.parseStatus === "processing");
+
+  const pollResumes = useCallback(async () => {
+    try {
+      const response = await fetch("/api/resumes", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as { resumes: ResumeListItem[] };
+      setResumes(data.resumes);
+    } catch {
+      // Transient poll failure; next 3s tick retries
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasProcessing) return;
+    const interval = window.setInterval(() => {
+      void pollResumes();
+    }, 3_000);
+    return () => window.clearInterval(interval);
+  }, [hasProcessing, pollResumes]);
+
+  async function handleResumeUpload(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
     const file = event.target.files?.[0];
     if (!file) return;
-    setResumeFileName(file.name);
+
     setStepError(null);
+    if (file.size > MAX_RESUME_BYTES) {
+      setStepError("File exceeds 5 MB. Choose a smaller PDF or DOCX.");
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch("/api/resumes", {
+        method: "POST",
+        body: formData,
+      });
+      const payload = (await response.json()) as {
+        resume?: ResumeListItem;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.resume) {
+        setStepError(payload.error ?? "Upload failed. Please try again.");
+        return;
+      }
+
+      const uploaded = payload.resume;
+      setResumes((prev) => [uploaded, ...prev]);
+      setSelectedResumeId(uploaded.id);
+    } catch {
+      setStepError("Network error while uploading. Please try again.");
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }
+
+  async function handleReparse(id: string) {
+    setIsReparsing(true);
+    setStepError(null);
+    try {
+      const response = await fetch(`/api/resumes/${id}/reparse`, {
+        method: "POST",
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        resume?: ResumeListItem;
+        error?: string;
+      };
+      if (response.ok && payload.resume) {
+        const updated = payload.resume;
+        setResumes((prev) =>
+          prev.map((item) => (item.id === id ? updated : item)),
+        );
+      } else {
+        setStepError(payload.error ?? "Could not restart resume extraction.");
+      }
+    } finally {
+      setIsReparsing(false);
+    }
   }
 
   function handleNextFromResume() {
-    if (!resumeFileName) {
-      setStepError("Choose a resume file to continue.");
+    if (!selectedResume) {
+      setStepError("Select or upload a resume to continue.");
+      return;
+    }
+    if (selectedResume.parseStatus === "processing") {
+      setStepError(
+        "Still reading your resume. Continue will unlock automatically in a few seconds.",
+      );
+      return;
+    }
+    if (selectedResume.parseStatus === "failed") {
+      setStepError(
+        "Couldn't read this resume. Try again or select another resume.",
+      );
       return;
     }
     setStepError(null);
@@ -71,6 +197,9 @@ export function InterviewSetupWizard() {
   const jobSummary = !manualJdMode
     ? jobUrl.trim() || "Job link"
     : manualRole.trim() || "Pasted job description";
+
+  const selectedIsProcessing = selectedResume?.parseStatus === "processing";
+  const selectedFailed = selectedResume?.parseStatus === "failed";
 
   return (
     <div className="space-y-7">
@@ -131,62 +260,181 @@ export function InterviewSetupWizard() {
             </p>
           </div>
 
-          <div className="rounded-xl border border-dashed border-rule bg-surface p-6 sm:p-7">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf,.doc,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-              onChange={handleResumeSelect}
-              className="sr-only"
-              aria-label="Upload resume"
-            />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            onChange={handleResumeUpload}
+            className="sr-only"
+            aria-label="Upload resume"
+          />
 
-            {resumeFileName ? (
-              <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-                <div className="flex items-center gap-3">
-                  <CheckCircle2
-                    className="size-5 shrink-0 text-emerald-700 dark:text-emerald-400"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="text-sm font-semibold text-ink">
-                      {resumeFileName}
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      Selected for this screening
-                    </p>
+          {resumes.length > 0 ? (
+            <div
+              className="space-y-2.5"
+              role="radiogroup"
+              aria-label="Saved resumes"
+            >
+              {resumes.map((item) => {
+                const isSelected = item.id === selectedResumeId;
+                return (
+                  <div
+                    key={item.id}
+                    className={cn(
+                      "flex items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3.5 transition-colors",
+                      isSelected
+                        ? "border-ink ring-1 ring-ink"
+                        : "border-rule hover:border-ink-muted",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => {
+                        setSelectedResumeId(item.id);
+                        setStepError(null);
+                      }}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                          isSelected ? "border-ink" : "border-rule",
+                        )}
+                      >
+                        {isSelected ? (
+                          <span className="size-2 rounded-full bg-ink" />
+                        ) : null}
+                      </span>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-ink">
+                            {item.fileName}
+                          </span>
+                          {item.isDefault ? (
+                            <span className="rounded-md border border-rule bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
+                              Default
+                            </span>
+                          ) : null}
+                          {item.parseStatus === "processing" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-signal-ink dark:text-signal-bright">
+                              <Loader2
+                                className="size-3 animate-spin"
+                                aria-hidden="true"
+                              />
+                              <span>Reading resume…</span>
+                            </span>
+                          ) : item.parseStatus === "failed" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-danger-ink">
+                              <AlertCircle
+                                className="size-3"
+                                aria-hidden="true"
+                              />
+                              <span>Couldn&apos;t read file</span>
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-ink-muted">
+                          {item.parsedData?.experience.length
+                            ? Array.from(
+                                new Set(
+                                  item.parsedData.experience
+                                    .map((e) => e.company.trim())
+                                    .filter(Boolean),
+                                ),
+                              )
+                                .slice(0, 3)
+                                .join(", ")
+                            : `${item.mimeType === "application/pdf" ? "PDF" : "DOCX"}, ${
+                                item.sizeBytes < 1024 * 1024
+                                  ? `${Math.max(1, Math.round(item.sizeBytes / 1024))} KB`
+                                  : `${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                              }`}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {item.parseStatus === "failed" ? (
+                        <button
+                          type="button"
+                          disabled={isReparsing}
+                          onClick={() => void handleReparse(item.id)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-rule bg-surface-subtle px-2.5 text-xs font-medium text-ink transition-colors hover:border-ink-muted disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={cn(
+                              "size-3.5",
+                              isReparsing && "animate-spin",
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span>Try again</span>
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => setPreviewId(item.id)}
+                        aria-label={`View ${item.fileName}`}
+                        title="View resume"
+                        className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-rule bg-surface-subtle text-ink-muted transition-colors hover:border-ink-muted hover:text-ink"
+                      >
+                        <Eye className="size-4" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
-                </div>
+                );
+              })}
+
+              <div className="flex items-center justify-between pt-1 text-xs text-ink-muted">
+                <span>Want to use a different version?</span>
                 <button
                   type="button"
+                  disabled={isUploading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-rule bg-surface-subtle px-3 text-xs font-medium text-ink transition-colors hover:border-ink-muted"
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-ink underline decoration-rule underline-offset-4 hover:decoration-ink disabled:opacity-60"
                 >
-                  Change file
+                  {isUploading ? "Uploading…" : "Upload a new resume"}
                 </button>
               </div>
-            ) : (
-              <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-                <div>
-                  <p className="text-sm font-semibold text-ink">
-                    Upload a resume (PDF or DOCX)
-                  </p>
-                  <p className="mt-0.5 text-xs text-ink-muted">
-                    Up to 5 MB. Saved resumes from your library will appear here
-                    once you upload them.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="button--brand inline-flex h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 text-xs font-semibold sm:w-auto"
-                >
-                  <Upload className="size-3.5" aria-hidden="true" />
-                  <span>Choose file</span>
-                </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-start justify-between gap-4 rounded-xl border border-dashed border-rule bg-surface p-6 sm:flex-row sm:items-center sm:p-7">
+              <div>
+                <p className="text-sm font-semibold text-ink">
+                  Upload a resume (PDF or DOCX)
+                </p>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Up to 5 MB. It will be saved to your library for future calls.
+                </p>
               </div>
-            )}
-          </div>
+              <button
+                type="button"
+                disabled={isUploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="button--brand inline-flex h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 text-xs font-semibold disabled:opacity-60 sm:w-auto"
+              >
+                {isUploading ? (
+                  <>
+                    <Loader2
+                      className="size-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                    <span>Uploading…</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="size-3.5" aria-hidden="true" />
+                    <span>Choose file</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           {stepError ? (
             <p role="alert" className="text-xs font-medium text-danger-ink">
@@ -203,10 +451,21 @@ export function InterviewSetupWizard() {
             </Link>
             <button
               type="button"
+              disabled={selectedIsProcessing || selectedFailed || isUploading}
               onClick={handleNextFromResume}
-              className="button--brand inline-flex h-9 cursor-pointer items-center rounded-lg px-4 text-xs font-semibold"
+              className="button--brand inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Continue
+              {selectedIsProcessing ? (
+                <>
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Reading resume…</span>
+                </>
+              ) : (
+                <span>Continue</span>
+              )}
             </button>
           </div>
         </section>
@@ -367,7 +626,7 @@ export function InterviewSetupWizard() {
             <div>
               <dt className="text-ink-muted">Resume</dt>
               <dd className="mt-0.5 truncate font-semibold text-ink">
-                {resumeFileName}
+                {selectedResume?.fileName}
               </dd>
             </div>
             <div>
@@ -417,6 +676,14 @@ export function InterviewSetupWizard() {
           </div>
         </section>
       ) : null}
+
+      <ResumePreviewModal
+        key={activePreview?.id ?? "closed"}
+        resume={activePreview}
+        onClose={() => setPreviewId(null)}
+        onReparse={handleReparse}
+        isReparsing={isReparsing}
+      />
     </div>
   );
 }

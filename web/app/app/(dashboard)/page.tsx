@@ -1,8 +1,11 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Mic } from "lucide-react";
 import Link from "next/link";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PrepAloudAvatar } from "@/components/logo";
+import { requireSession } from "@/lib/auth-session";
+import { getUserResumeCount } from "@/lib/resumes";
 
 export const metadata: Metadata = {
   title: "Overview",
@@ -14,6 +17,30 @@ const CALL_STEPS = [
   "Test your microphone",
   "Speak for 10 minutes",
 ] as const;
+
+async function ResumeCountSummary() {
+  const session = await requireSession();
+  const count = await getUserResumeCount(session.user.id);
+
+  return (
+    <div className="flex items-baseline justify-between gap-4 border-t border-rule pt-6 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-8">
+      <div>
+        <h2 className="text-sm font-semibold text-ink">Resumes</h2>
+        <p className="mt-1 text-xs text-ink-muted">
+          {count === 0
+            ? "No resumes uploaded yet."
+            : `${count} ${count === 1 ? "resume" : "resumes"} uploaded.`}
+        </p>
+      </div>
+      <Link
+        href="/app/resumes"
+        className="shrink-0 text-xs font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
+      >
+        {count === 0 ? "Upload resume" : "Manage"}
+      </Link>
+    </div>
+  );
+}
 
 export default function OverviewPage() {
   return (
@@ -99,8 +126,11 @@ export default function OverviewPage() {
         </div>
       </section>
 
-      {/* Quiet hairline preparation index — no giant 0 stat boxes */}
-      <section aria-label="Preparation library" className="border-t border-rule pt-6">
+      {/* Quiet hairline preparation index */}
+      <section
+        aria-label="Preparation library"
+        className="border-t border-rule pt-6"
+      >
         <div className="grid gap-8 sm:grid-cols-2">
           <div className="flex items-baseline justify-between gap-4">
             <div>
@@ -117,20 +147,16 @@ export default function OverviewPage() {
             </Link>
           </div>
 
-          <div className="flex items-baseline justify-between gap-4 border-t border-rule pt-6 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-8">
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Resumes</h2>
-              <p className="mt-1 text-xs text-ink-muted">
-                No resumes uploaded yet.
-              </p>
-            </div>
-            <Link
-              href="/app/resumes"
-              className="shrink-0 text-xs font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
-            >
-              Upload resume
-            </Link>
-          </div>
+          <Suspense
+            fallback={
+              <div className="border-t border-rule pt-6 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-8">
+                <div className="h-4 w-20 animate-pulse rounded-sm bg-rule/50" />
+                <div className="mt-2 h-3.5 w-36 animate-pulse rounded-sm bg-rule/35" />
+              </div>
+            }
+          >
+            <ResumeCountSummary />
+          </Suspense>
         </div>
       </section>
     </div>
