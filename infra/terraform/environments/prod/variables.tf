@@ -130,3 +130,9 @@ variable "google_client_secret" {
   sensitive   = true
   default     = ""
 }
+
+variable "alert_email" {
+  description = "Optional email address for GCP Cloud Monitoring alerts (Cloud Build failures/timeouts and Cloud Run ERROR logs)."
+  type        = string
+  default     = ""
+}

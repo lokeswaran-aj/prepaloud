@@ -74,3 +74,16 @@ output "cloudbuild_deploy_webhook_url" {
   value     = module.cloud_build.deploy_webhook_url
   sensitive = true
 }
+
+output "alert_notification_channel_id" {
+  description = "Cloud Monitoring email notification channel ID."
+  value       = module.alerts.notification_channel_id
+}
+
+output "cloudbuild_failure_alert_policy_id" {
+  value = module.alerts.cloudbuild_failure_policy_id
+}
+
+output "cloudrun_errors_alert_policy_id" {
+  value = module.alerts.cloudrun_errors_policy_id
+}
