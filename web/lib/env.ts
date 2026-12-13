@@ -96,7 +96,7 @@ const geminiEnvSchema = z.object({
   GEMINI_API_KEY: z
     .string()
     .trim()
-    .min(1, "GEMINI_API_KEY is required for structured resume parsing."),
+    .min(1, "GEMINI_API_KEY is required for structured AI extraction."),
   GEMINI_RESUME_MODEL: z
     .string()
     .trim()
@@ -108,5 +108,18 @@ export function getGeminiEnv() {
   return geminiEnvSchema.parse({
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     GEMINI_RESUME_MODEL: process.env.GEMINI_RESUME_MODEL || undefined,
+  });
+}
+
+const firecrawlEnvSchema = z.object({
+  FIRECRAWL_API_KEY: z
+    .string()
+    .trim()
+    .min(1, "FIRECRAWL_API_KEY is required to import job posting URLs."),
+});
+
+export function getFirecrawlEnv() {
+  return firecrawlEnvSchema.parse({
+    FIRECRAWL_API_KEY: process.env.FIRECRAWL_API_KEY,
   });
 }

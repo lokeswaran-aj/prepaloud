@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PrepAloudAvatar } from "@/components/logo";
 import { requireSession } from "@/lib/auth-session";
+import { getUserJobCount } from "@/lib/jobs";
 import { getUserResumeCount } from "@/lib/resumes";
 
 export const metadata: Metadata = {
@@ -17,6 +18,30 @@ const CALL_STEPS = [
   "Test your microphone",
   "Speak for 10 minutes",
 ] as const;
+
+async function JobCountSummary() {
+  const session = await requireSession();
+  const count = await getUserJobCount(session.user.id);
+
+  return (
+    <div className="flex items-baseline justify-between gap-4">
+      <div>
+        <h2 className="text-sm font-semibold text-ink">Job postings</h2>
+        <p className="mt-1 text-xs text-ink-muted">
+          {count === 0
+            ? "No job descriptions saved yet."
+            : `${count} ${count === 1 ? "job" : "jobs"} saved.`}
+        </p>
+      </div>
+      <Link
+        href="/app/jobs"
+        className="shrink-0 text-xs font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
+      >
+        {count === 0 ? "Add a job" : "Manage"}
+      </Link>
+    </div>
+  );
+}
 
 async function ResumeCountSummary() {
   const session = await requireSession();
@@ -132,20 +157,16 @@ export default function OverviewPage() {
         className="border-t border-rule pt-6"
       >
         <div className="grid gap-8 sm:grid-cols-2">
-          <div className="flex items-baseline justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Job postings</h2>
-              <p className="mt-1 text-xs text-ink-muted">
-                No job descriptions saved yet.
-              </p>
-            </div>
-            <Link
-              href="/app/jobs"
-              className="shrink-0 text-xs font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
-            >
-              Add a job
-            </Link>
-          </div>
+          <Suspense
+            fallback={
+              <div>
+                <div className="h-4 w-24 animate-pulse rounded-sm bg-rule/50" />
+                <div className="mt-2 h-3.5 w-40 animate-pulse rounded-sm bg-rule/35" />
+              </div>
+            }
+          >
+            <JobCountSummary />
+          </Suspense>
 
           <Suspense
             fallback={

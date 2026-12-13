@@ -12,8 +12,15 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { AudioDeviceCheck } from "@/components/dashboard/audio-device-check";
+import { JobPreviewModal } from "@/components/dashboard/job-preview-modal";
 import { ResumePreviewModal } from "@/components/dashboard/resume-preview-modal";
 import { cn } from "@/lib/cn";
+import {
+  getUnsupportedJobPortal,
+  getUnsupportedPortalMessage,
+  MIN_JOB_TEXT_CHARS,
+  type JobListItem,
+} from "@/lib/job-schema";
 import {
   MAX_RESUME_BYTES,
   type ResumeListItem,
@@ -30,10 +37,25 @@ const STEPS = [
 
 interface InterviewSetupWizardProps {
   initialResumes: ResumeListItem[];
+  initialJobs: JobListItem[];
+}
+
+function summarizeJobSubtitle(job: JobListItem): string {
+  const parts = [job.company, job.location].filter(Boolean);
+  if (parts.length > 0) return parts.join(", ");
+  if (job.sourceUrl) {
+    try {
+      return new URL(job.sourceUrl).hostname.replace(/^www\./, "");
+    } catch {
+      return "Imported link";
+    }
+  }
+  return "Pasted description";
 }
 
 export function InterviewSetupWizard({
   initialResumes,
+  initialJobs,
 }: InterviewSetupWizardProps) {
   const [step, setStep] = useState<StepNumber>(1);
 
@@ -51,11 +73,22 @@ export function InterviewSetupWizard({
   const [isReparsing, setIsReparsing] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
 
-  // Step 2 — Job description
+  // Step 2 — Saved jobs + inline import/paste
+  const [jobs, setJobs] = useState<JobListItem[]>(initialJobs);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(
+    () =>
+      initialJobs.find((j) => j.parseStatus === "ready")?.id ??
+      initialJobs[0]?.id ??
+      null,
+  );
+  const [showAddJob, setShowAddJob] = useState(initialJobs.length === 0);
   const [manualJdMode, setManualJdMode] = useState(false);
   const [jobUrl, setJobUrl] = useState("");
   const [manualRole, setManualRole] = useState("");
   const [manualJd, setManualJd] = useState("");
+  const [isSavingJob, setIsSavingJob] = useState(false);
+  const [previewJobId, setPreviewJobId] = useState<string | null>(null);
+  const [isReparsingJob, setIsReparsingJob] = useState(false);
 
   // Step 3 — Audio check
   const [micReady, setMicReady] = useState(false);
@@ -65,7 +98,14 @@ export function InterviewSetupWizard({
     resumes.find((r) => r.id === selectedResumeId) ?? null;
   const activePreview =
     previewId ? (resumes.find((r) => r.id === previewId) ?? null) : null;
-  const hasProcessing = resumes.some((r) => r.parseStatus === "processing");
+  const hasProcessingResume = resumes.some(
+    (r) => r.parseStatus === "processing",
+  );
+
+  const selectedJob = jobs.find((j) => j.id === selectedJobId) ?? null;
+  const activeJobPreview =
+    previewJobId ? (jobs.find((j) => j.id === previewJobId) ?? null) : null;
+  const hasProcessingJob = jobs.some((j) => j.parseStatus === "processing");
 
   const pollResumes = useCallback(async () => {
     try {
@@ -78,13 +118,32 @@ export function InterviewSetupWizard({
     }
   }, []);
 
+  const pollJobs = useCallback(async () => {
+    try {
+      const response = await fetch("/api/jobs", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as { jobs: JobListItem[] };
+      setJobs(data.jobs);
+    } catch {
+      // Transient poll failure; next 3s tick retries
+    }
+  }, []);
+
   useEffect(() => {
-    if (!hasProcessing) return;
+    if (!hasProcessingResume) return;
     const interval = window.setInterval(() => {
       void pollResumes();
     }, 3_000);
     return () => window.clearInterval(interval);
-  }, [hasProcessing, pollResumes]);
+  }, [hasProcessingResume, pollResumes]);
+
+  useEffect(() => {
+    if (!hasProcessingJob) return;
+    const interval = window.setInterval(() => {
+      void pollJobs();
+    }, 3_000);
+    return () => window.clearInterval(interval);
+  }, [hasProcessingJob, pollJobs]);
 
   async function handleResumeUpload(
     event: React.ChangeEvent<HTMLInputElement>,
@@ -175,13 +234,109 @@ export function InterviewSetupWizard({
     setStep(2);
   }
 
-  function handleNextFromJob() {
-    if (!manualJdMode && !jobUrl.trim()) {
-      setStepError("Enter a job posting URL or paste the description instead.");
+  async function handleSaveInlineJob() {
+    setStepError(null);
+
+    if (!manualJdMode) {
+      if (!jobUrl.trim()) {
+        setStepError(
+          "Enter a job posting URL or paste the description instead.",
+        );
+        return;
+      }
+      const blocked = getUnsupportedJobPortal(jobUrl);
+      if (blocked) {
+        setStepError(getUnsupportedPortalMessage(blocked));
+        return;
+      }
+    } else if (manualJd.trim().length < MIN_JOB_TEXT_CHARS) {
+      setStepError("Paste at least a few sentences of the job description.");
       return;
     }
-    if (manualJdMode && !manualJd.trim()) {
-      setStepError("Paste the job description text to continue.");
+
+    setIsSavingJob(true);
+    try {
+      const body = !manualJdMode
+        ? { sourceType: "url" as const, url: jobUrl.trim() }
+        : {
+            sourceType: "manual" as const,
+            title: manualRole.trim() || undefined,
+            rawText: manualJd.trim(),
+          };
+
+      const response = await fetch("/api/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        job?: JobListItem;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.job) {
+        setStepError(payload.error ?? "Could not save this job posting.");
+        return;
+      }
+
+      const created = payload.job;
+      setJobs((prev) => [created, ...prev]);
+      setSelectedJobId(created.id);
+      setShowAddJob(false);
+      setJobUrl("");
+      setManualRole("");
+      setManualJd("");
+    } catch {
+      setStepError("Network error while saving job posting. Try again.");
+    } finally {
+      setIsSavingJob(false);
+    }
+  }
+
+  async function handleReparseJob(id: string) {
+    setIsReparsingJob(true);
+    setStepError(null);
+    try {
+      const response = await fetch(`/api/jobs/${id}/reparse`, {
+        method: "POST",
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        job?: JobListItem;
+        error?: string;
+      };
+      if (response.ok && payload.job) {
+        const updated = payload.job;
+        setJobs((prev) =>
+          prev.map((item) => (item.id === id ? updated : item)),
+        );
+      } else {
+        setStepError(payload.error ?? "Could not restart reading this posting.");
+      }
+    } finally {
+      setIsReparsingJob(false);
+    }
+  }
+
+  function handleNextFromJob() {
+    if (showAddJob) {
+      void handleSaveInlineJob();
+      return;
+    }
+    if (!selectedJob) {
+      setStepError("Select or add a job posting to continue.");
+      return;
+    }
+    if (selectedJob.parseStatus === "processing") {
+      setStepError(
+        "Still reading the job posting. Continue will unlock automatically in a few seconds.",
+      );
+      return;
+    }
+    if (selectedJob.parseStatus === "failed") {
+      setStepError(
+        "Couldn't read this job posting. Try again or add another posting.",
+      );
       return;
     }
     setStepError(null);
@@ -194,12 +349,23 @@ export function InterviewSetupWizard({
     );
   }
 
-  const jobSummary = !manualJdMode
-    ? jobUrl.trim() || "Job link"
-    : manualRole.trim() || "Pasted job description";
+  const jobSummary = selectedJob
+    ? [selectedJob.company, selectedJob.title].filter(Boolean).join(", ")
+    : "Job posting";
 
   const selectedIsProcessing = selectedResume?.parseStatus === "processing";
   const selectedFailed = selectedResume?.parseStatus === "failed";
+  const selectedJobIsProcessing =
+    !showAddJob && selectedJob?.parseStatus === "processing";
+  const selectedJobFailed =
+    !showAddJob && selectedJob?.parseStatus === "failed";
+  const unsupportedJobPortal =
+    step === 2 && showAddJob && !manualJdMode
+      ? getUnsupportedJobPortal(jobUrl)
+      : null;
+  const visibleStep2Error = unsupportedJobPortal
+    ? getUnsupportedPortalMessage(unsupportedJobPortal)
+    : stepError;
 
   return (
     <div className="space-y-7">
@@ -476,111 +642,263 @@ export function InterviewSetupWizard({
         <section className="space-y-5">
           <div>
             <h1 className="text-[22px] font-semibold tracking-[-0.03em] text-ink">
-              Add the job description
+              {jobs.length > 0 && !showAddJob
+                ? "Select a job posting"
+                : "Add the job description"}
             </h1>
             <p className="mt-1 max-w-xl text-sm text-ink-muted">
-              Paste a job link to import requirements automatically, or paste
-              the description directly.
+              {jobs.length > 0 && !showAddJob
+                ? "Pick a saved role or add a new link so questions match the requirements."
+                : "Paste a job link to import requirements automatically, or paste the description directly."}
             </p>
           </div>
 
-          <div className="rounded-xl border border-rule bg-surface p-5">
-            {!manualJdMode ? (
-              <div className="space-y-3.5">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="wizard-job-url"
-                    className="block text-sm font-semibold text-ink"
+          {jobs.length > 0 && !showAddJob ? (
+            <div
+              className="space-y-2.5"
+              role="radiogroup"
+              aria-label="Saved job postings"
+            >
+              {jobs.map((item) => {
+                const isSelected = item.id === selectedJobId;
+                return (
+                  <div
+                    key={item.id}
+                    className={cn(
+                      "flex items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3.5 transition-colors",
+                      isSelected
+                        ? "border-ink ring-1 ring-ink"
+                        : "border-rule hover:border-ink-muted",
+                    )}
                   >
-                    Job posting URL
-                  </label>
-                  <input
-                    id="wizard-job-url"
-                    type="url"
-                    value={jobUrl}
-                    onChange={(e) => {
-                      setJobUrl(e.target.value);
-                      setStepError(null);
-                    }}
-                    placeholder="https://jobs.lever.co/company/role-id"
-                    className="h-10 w-full rounded-lg border border-rule bg-surface-subtle px-3.5 text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-ink"
-                  />
-                </div>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => {
+                        setSelectedJobId(item.id);
+                        setStepError(null);
+                      }}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                          isSelected ? "border-ink" : "border-rule",
+                        )}
+                      >
+                        {isSelected ? (
+                          <span className="size-2 rounded-full bg-ink" />
+                        ) : null}
+                      </span>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 text-xs text-ink-muted">
-                  <span>Listing behind a login wall?</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualJdMode(true);
-                      setStepError(null);
-                    }}
-                    className="cursor-pointer font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
-                  >
-                    Paste job description instead
-                  </button>
-                </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-ink">
+                            {item.title}
+                          </span>
+                          {item.parseStatus === "processing" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-signal-ink dark:text-signal-bright">
+                              <Loader2
+                                className="size-3 animate-spin"
+                                aria-hidden="true"
+                              />
+                              <span>Reading posting…</span>
+                            </span>
+                          ) : item.parseStatus === "failed" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-danger-ink">
+                              <AlertCircle
+                                className="size-3"
+                                aria-hidden="true"
+                              />
+                              <span>Couldn&apos;t read posting</span>
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-ink-muted">
+                          {summarizeJobSubtitle(item)}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {item.parseStatus === "failed" ? (
+                        <button
+                          type="button"
+                          disabled={isReparsingJob}
+                          onClick={() => void handleReparseJob(item.id)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-rule bg-surface-subtle px-2.5 text-xs font-medium text-ink transition-colors hover:border-ink-muted disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={cn(
+                              "size-3.5",
+                              isReparsingJob && "animate-spin",
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span>Try again</span>
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => setPreviewJobId(item.id)}
+                        aria-label={`View ${item.title}`}
+                        title="View job posting"
+                        className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-rule bg-surface-subtle text-ink-muted transition-colors hover:border-ink-muted hover:text-ink"
+                      >
+                        <Eye className="size-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="flex items-center justify-between pt-1 text-xs text-ink-muted">
+                <span>Preparing for a different role?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddJob(true);
+                    setStepError(null);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-ink underline decoration-rule underline-offset-4 hover:decoration-ink"
+                >
+                  Add a new job
+                </button>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="text-sm font-semibold text-ink">
-                    Paste job description
-                  </span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-rule bg-surface p-5">
+                {!manualJdMode ? (
+                  <div className="space-y-3.5">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="wizard-job-url"
+                        className="block text-sm font-semibold text-ink"
+                      >
+                        Job posting URL
+                      </label>
+                      <input
+                        id="wizard-job-url"
+                        type="url"
+                        aria-invalid={Boolean(visibleStep2Error)}
+                        value={jobUrl}
+                        onChange={(e) => {
+                          setJobUrl(e.target.value);
+                          setStepError(null);
+                        }}
+                        placeholder="https://jobs.lever.co/company/role-id"
+                        className={cn(
+                          "h-10 w-full rounded-lg border bg-surface-subtle px-3.5 text-sm text-ink placeholder:text-ink-muted/70 outline-none",
+                          visibleStep2Error
+                            ? "border-danger-ink/70 focus:border-danger-ink"
+                            : "border-rule focus:border-ink",
+                        )}
+                      />
+                      {visibleStep2Error ? (
+                        <p
+                          role="alert"
+                          className="text-xs font-medium text-danger-ink"
+                        >
+                          {visibleStep2Error}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 text-xs text-ink-muted">
+                      <span>Listing behind a login wall?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualJdMode(true);
+                          setStepError(null);
+                        }}
+                        className="cursor-pointer font-medium text-ink underline decoration-rule underline-offset-4 transition-colors hover:decoration-ink"
+                      >
+                        Paste job description instead
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-ink">
+                        Paste job description
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualJdMode(false);
+                          setStepError(null);
+                        }}
+                        className="cursor-pointer text-xs font-medium text-ink-muted underline decoration-rule underline-offset-4 transition-colors hover:text-ink hover:decoration-ink"
+                      >
+                        Import from link instead
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="wizard-manual-role"
+                        className="block text-xs font-semibold text-ink"
+                      >
+                        Company and role title (optional)
+                      </label>
+                      <input
+                        id="wizard-manual-role"
+                        type="text"
+                        value={manualRole}
+                        onChange={(e) => setManualRole(e.target.value)}
+                        placeholder="Stripe, Senior Frontend Engineer"
+                        className="h-10 w-full rounded-lg border border-rule bg-surface-subtle px-3.5 text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-ink"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="wizard-manual-jd"
+                        className="block text-xs font-semibold text-ink"
+                      >
+                        Job description
+                      </label>
+                      <textarea
+                        id="wizard-manual-jd"
+                        rows={5}
+                        value={manualJd}
+                        onChange={(e) => {
+                          setManualJd(e.target.value);
+                          setStepError(null);
+                        }}
+                        placeholder="Paste the job description text here"
+                        className="w-full rounded-lg border border-rule bg-surface-subtle px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-ink"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {jobs.length > 0 ? (
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => {
-                      setManualJdMode(false);
+                      setShowAddJob(false);
                       setStepError(null);
                     }}
                     className="cursor-pointer text-xs font-medium text-ink-muted underline decoration-rule underline-offset-4 transition-colors hover:text-ink hover:decoration-ink"
                   >
-                    Import from link instead
+                    Back to saved jobs
                   </button>
                 </div>
+              ) : null}
+            </div>
+          )}
 
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="wizard-manual-role"
-                    className="block text-xs font-semibold text-ink"
-                  >
-                    Company and role title (optional)
-                  </label>
-                  <input
-                    id="wizard-manual-role"
-                    type="text"
-                    value={manualRole}
-                    onChange={(e) => setManualRole(e.target.value)}
-                    placeholder="Stripe, Senior Frontend Engineer"
-                    className="h-10 w-full rounded-lg border border-rule bg-surface-subtle px-3.5 text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-ink"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="wizard-manual-jd"
-                    className="block text-xs font-semibold text-ink"
-                  >
-                    Job description
-                  </label>
-                  <textarea
-                    id="wizard-manual-jd"
-                    rows={5}
-                    value={manualJd}
-                    onChange={(e) => {
-                      setManualJd(e.target.value);
-                      setStepError(null);
-                    }}
-                    placeholder="Paste the job description text here"
-                    className="w-full rounded-lg border border-rule bg-surface-subtle px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-ink"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {stepError ? (
+          {visibleStep2Error && !(showAddJob && !manualJdMode) ? (
             <p role="alert" className="text-xs font-medium text-danger-ink">
-              {stepError}
+              {visibleStep2Error}
             </p>
           ) : null}
 
@@ -597,10 +915,40 @@ export function InterviewSetupWizard({
             </button>
             <button
               type="button"
+              disabled={
+                isSavingJob ||
+                selectedJobIsProcessing ||
+                selectedJobFailed ||
+                Boolean(unsupportedJobPortal)
+              }
               onClick={handleNextFromJob}
-              className="button--brand inline-flex h-9 cursor-pointer items-center rounded-lg px-4 text-xs font-semibold"
+              className="button--brand inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Continue
+              {isSavingJob ? (
+                <>
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>{manualJdMode ? "Saving…" : "Importing…"}</span>
+                </>
+              ) : selectedJobIsProcessing ? (
+                <>
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Reading posting…</span>
+                </>
+              ) : (
+                <span>
+                  {showAddJob
+                    ? manualJdMode
+                      ? "Save job"
+                      : "Import link"
+                    : "Continue"}
+                </span>
+              )}
             </button>
           </div>
         </section>
@@ -683,6 +1031,14 @@ export function InterviewSetupWizard({
         onClose={() => setPreviewId(null)}
         onReparse={handleReparse}
         isReparsing={isReparsing}
+      />
+
+      <JobPreviewModal
+        key={activeJobPreview?.id ?? "closed-job"}
+        job={activeJobPreview}
+        onClose={() => setPreviewJobId(null)}
+        onReparse={handleReparseJob}
+        isReparsing={isReparsingJob}
       />
     </div>
   );
