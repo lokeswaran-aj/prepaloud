@@ -63,6 +63,10 @@ module "web" {
   storage_bucket_name       = module.storage.bucket_name
   min_instance_count        = var.min_instance_count
   max_instance_count        = var.max_instance_count
+  auth_open_signup          = var.auth_open_signup
+  enable_google_auth        = var.enable_google_auth
+  google_client_id          = var.google_client_id
+  google_client_secret      = var.google_client_secret
 
   depends_on = [
     google_project_service.apis,
