@@ -159,7 +159,7 @@ resource "google_cloudbuild_trigger" "ci" {
   project         = var.project_id
   location        = var.region
   name            = "prepaloud-ci-${var.environment}"
-  description     = "Run web lint/typecheck/build and Terraform fmt/validate on PRs to main."
+  description     = "Run web, agent, and Terraform checks on PRs to main."
   service_account = google_service_account.cloudbuild.id
 
   webhook_config {
@@ -212,10 +212,28 @@ resource "google_cloudbuild_trigger" "ci" {
         <<-EOT
           corepack enable
           corepack prepare pnpm@12.29.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm lint
-          pnpm typecheck
-          pnpm build
+          pnpm install --frozen-lockfile --filter web...
+          pnpm --filter web lint
+          pnpm --filter web typecheck
+          pnpm --filter web build
+        EOT
+      ]
+    }
+
+    step {
+      id         = "agent-checks"
+      name       = "ghcr.io/astral-sh/uv:python3.13-bookworm-slim"
+      wait_for   = ["clone"]
+      entrypoint = "sh"
+      args = [
+        "-ceu",
+        <<-EOT
+          cd agent
+          uv sync --frozen --dev
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy
+          uv run pytest
         EOT
       ]
     }
@@ -311,10 +329,10 @@ resource "google_cloudbuild_trigger" "deploy" {
         <<-EOT
           corepack enable
           corepack prepare pnpm@12.29.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm lint
-          pnpm typecheck
-          pnpm build
+          pnpm install --frozen-lockfile --filter web...
+          pnpm --filter web lint
+          pnpm --filter web typecheck
+          pnpm --filter web build
         EOT
       ]
     }
