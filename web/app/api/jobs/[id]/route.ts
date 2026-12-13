@@ -7,6 +7,7 @@ import { getServerSession } from "@/lib/auth-session";
 import { updateJobSchema } from "@/lib/job-schema";
 import { getUserJobById, serializeJob } from "@/lib/jobs";
 import { logger } from "@/lib/logger";
+import { cancelBackgroundTask, jobTaskKey } from "@/lib/parse-cancellation";
 
 const idParamSchema = z.uuid();
 
@@ -123,6 +124,9 @@ export async function DELETE(_request: Request, context: RouteContext) {
       { status: 404 },
     );
   }
+
+  // Abort any in-flight Firecrawl scrape or Gemini extraction on this instance immediately
+  cancelBackgroundTask(jobTaskKey(id));
 
   revalidateDashboardRoutes();
 

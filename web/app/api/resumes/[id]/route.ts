@@ -5,6 +5,7 @@ import { resumes } from "@/db/schema";
 import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { logger } from "@/lib/logger";
+import { cancelBackgroundTask, resumeTaskKey } from "@/lib/parse-cancellation";
 import { getUserResumeById, serializeResume } from "@/lib/resumes";
 import { deleteResumeObject } from "@/lib/storage";
 
@@ -140,6 +141,9 @@ export async function DELETE(_request: Request, context: RouteContext) {
       }
     }
   });
+
+  // Abort any in-flight Gemini parse on this instance immediately
+  cancelBackgroundTask(resumeTaskKey(id));
 
   try {
     await deleteResumeObject(existing.storageKey);

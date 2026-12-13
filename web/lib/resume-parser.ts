@@ -5,6 +5,12 @@ import { resumes } from "@/db/schema";
 import { getGeminiEnv } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import {
+  beginBackgroundTask,
+  isTaskAborted,
+  resumeTaskKey,
+  sleepWithAbort,
+} from "@/lib/parse-cancellation";
+import {
   parsedResumeSchema,
   type ParsedResume,
 } from "@/lib/resume-schema";
@@ -168,6 +174,7 @@ export interface ExtractStructuredResumeInput {
 
 export async function extractStructuredResume(
   input: ExtractStructuredResumeInput,
+  signal?: AbortSignal,
 ): Promise<ParsedResume> {
   const { GEMINI_API_KEY, GEMINI_RESUME_MODEL } = getGeminiEnv();
   const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
@@ -193,6 +200,7 @@ export async function extractStructuredResume(
     model: GEMINI_RESUME_MODEL,
     contents,
     config: {
+      abortSignal: signal,
       systemInstruction: SYSTEM_INSTRUCTION,
       temperature: 0.1,
       thinkingConfig: {
@@ -211,8 +219,14 @@ export async function extractStructuredResume(
   return parsedResumeSchema.parse(parsedJson);
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function resumeStillExists(resumeId: string): Promise<boolean> {
+  const db = getDb();
+  const [row] = await db
+    .select({ id: resumes.id })
+    .from(resumes)
+    .where(eq(resumes.id, resumeId))
+    .limit(1);
+  return Boolean(row);
 }
 
 export interface BackgroundResumeParseJob {
@@ -227,88 +241,175 @@ export async function parseResumeInBackground(
   job: BackgroundResumeParseJob,
 ): Promise<void> {
   const db = getDb();
+  const { signal, cleanup } = beginBackgroundTask(resumeTaskKey(job.resumeId));
 
-  let pdfBuffer = job.pdfBuffer;
-  if (job.mimeType === "application/pdf" && !pdfBuffer) {
-    try {
-      pdfBuffer = await downloadResumeObject(job.storageKey);
-    } catch (downloadError) {
-      logger.warn("Could not download PDF for re-parsing; falling back to rawText", {
-        event: "resume.reparse_pdf_download_failed",
+  try {
+    if (signal.aborted || !(await resumeStillExists(job.resumeId))) {
+      logger.info("Skipping resume parse because record was deleted", {
+        event: "resume.parse_cancelled",
         resumeId: job.resumeId,
-        error: downloadError,
+        stage: "start",
       });
+      return;
     }
-  }
 
-  let lastError: unknown = null;
+    let pdfBuffer = job.pdfBuffer;
+    if (job.mimeType === "application/pdf" && !pdfBuffer) {
+      try {
+        pdfBuffer = await downloadResumeObject(job.storageKey);
+      } catch (downloadError) {
+        if (signal.aborted || !(await resumeStillExists(job.resumeId))) {
+          logger.info("Cancelled resume parse after record deletion", {
+            event: "resume.parse_cancelled",
+            resumeId: job.resumeId,
+            stage: "download",
+          });
+          return;
+        }
+        logger.warn(
+          "Could not download PDF for re-parsing; falling back to rawText",
+          {
+            event: "resume.reparse_pdf_download_failed",
+            resumeId: job.resumeId,
+            error: downloadError,
+          },
+        );
+      }
+    }
 
-  for (let attempt = 1; attempt <= MAX_PARSE_ATTEMPTS; attempt++) {
-    try {
-      const parsedData = await extractStructuredResume({
-        mimeType: job.mimeType,
-        rawText: job.rawText,
-        pdfBuffer,
+    let lastError: unknown = null;
+
+    for (let attempt = 1; attempt <= MAX_PARSE_ATTEMPTS; attempt++) {
+      if (signal.aborted || !(await resumeStillExists(job.resumeId))) {
+        logger.info("Cancelled resume parse because record was deleted", {
+          event: "resume.parse_cancelled",
+          resumeId: job.resumeId,
+          stage: "before_attempt",
+          attempt,
+        });
+        return;
+      }
+
+      try {
+        const parsedData = await extractStructuredResume(
+          {
+            mimeType: job.mimeType,
+            rawText: job.rawText,
+            pdfBuffer,
+          },
+          signal,
+        );
+
+        if (signal.aborted) {
+          logger.info("Discarding resume parse result after cancellation", {
+            event: "resume.parse_cancelled",
+            resumeId: job.resumeId,
+            stage: "after_extract",
+            attempt,
+          });
+          return;
+        }
+
+        const updated = await db
+          .update(resumes)
+          .set({
+            parsedData,
+            parseStatus: "ready",
+            parseError: null,
+          })
+          .where(eq(resumes.id, job.resumeId))
+          .returning({ id: resumes.id });
+
+        if (updated.length === 0) {
+          logger.info("Resume was deleted before parse result could be saved", {
+            event: "resume.parse_cancelled",
+            resumeId: job.resumeId,
+            stage: "save",
+            attempt,
+          });
+          return;
+        }
+
+        logger.info("Structured resume parsing succeeded", {
+          event: "resume.parse_succeeded",
+          resumeId: job.resumeId,
+          attempt,
+          mode: pdfBuffer ? "pdf" : "text",
+        });
+        return;
+      } catch (error) {
+        if (isTaskAborted(error, signal)) {
+          logger.info("Aborted in-flight resume parse request", {
+            event: "resume.parse_cancelled",
+            resumeId: job.resumeId,
+            stage: "extract_aborted",
+            attempt,
+          });
+          return;
+        }
+
+        lastError = error;
+        logger.warn("Structured resume parsing attempt failed", {
+          event: "resume.parse_attempt_failed",
+          resumeId: job.resumeId,
+          attempt,
+          maxAttempts: MAX_PARSE_ATTEMPTS,
+          error,
+        });
+
+        if (attempt < MAX_PARSE_ATTEMPTS) {
+          const delayMs = RETRY_DELAYS_MS[attempt - 1] ?? 3_000;
+          const completedSleep = await sleepWithAbort(delayMs, signal);
+          if (!completedSleep) {
+            logger.info("Cancelled resume parse during retry backoff", {
+              event: "resume.parse_cancelled",
+              resumeId: job.resumeId,
+              stage: "retry_backoff",
+              attempt,
+            });
+            return;
+          }
+        }
+      }
+    }
+
+    if (signal.aborted || !(await resumeStillExists(job.resumeId))) {
+      logger.info("Cancelled resume failure update because record was deleted", {
+        event: "resume.parse_cancelled",
+        resumeId: job.resumeId,
+        stage: "before_fail_status",
       });
+      return;
+    }
 
+    const message =
+      lastError instanceof Error
+        ? lastError.message.slice(0, 300)
+        : "Failed to parse resume with Gemini.";
+
+    logger.error("Structured resume parsing exhausted all retries", {
+      event: "resume.parse_failed",
+      resumeId: job.resumeId,
+      attempts: MAX_PARSE_ATTEMPTS,
+      error: lastError,
+    });
+
+    try {
       await db
         .update(resumes)
         .set({
-          parsedData,
-          parseStatus: "ready",
-          parseError: null,
+          parseStatus: "failed",
+          parseError: message,
         })
         .where(eq(resumes.id, job.resumeId));
-
-      logger.info("Structured resume parsing succeeded", {
-        event: "resume.parse_succeeded",
+    } catch (dbError) {
+      logger.error("Failed to record resume parse failure in DB", {
+        event: "resume.parse_status_update_failed",
         resumeId: job.resumeId,
-        attempt,
-        mode: pdfBuffer ? "pdf" : "text",
+        error: dbError,
       });
-      return;
-    } catch (error) {
-      lastError = error;
-      logger.warn("Structured resume parsing attempt failed", {
-        event: "resume.parse_attempt_failed",
-        resumeId: job.resumeId,
-        attempt,
-        maxAttempts: MAX_PARSE_ATTEMPTS,
-        error,
-      });
-
-      if (attempt < MAX_PARSE_ATTEMPTS) {
-        const delayMs = RETRY_DELAYS_MS[attempt - 1] ?? 3_000;
-        await sleep(delayMs);
-      }
     }
-  }
-
-  const message =
-    lastError instanceof Error
-      ? lastError.message.slice(0, 300)
-      : "Failed to parse resume with Gemini.";
-
-  logger.error("Structured resume parsing exhausted all retries", {
-    event: "resume.parse_failed",
-    resumeId: job.resumeId,
-    attempts: MAX_PARSE_ATTEMPTS,
-    error: lastError,
-  });
-
-  try {
-    await db
-      .update(resumes)
-      .set({
-        parseStatus: "failed",
-        parseError: message,
-      })
-      .where(eq(resumes.id, job.resumeId));
-  } catch (dbError) {
-    logger.error("Failed to record resume parse failure in DB", {
-      event: "resume.parse_status_update_failed",
-      resumeId: job.resumeId,
-      error: dbError,
-    });
+  } finally {
+    cleanup();
   }
 }
