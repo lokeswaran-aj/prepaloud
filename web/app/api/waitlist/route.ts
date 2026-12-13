@@ -1,12 +1,20 @@
 import { NextResponse } from "next/server";
+import { createRequestLogger } from "@/lib/logger";
 import { addToWaitlist, waitlistSubmissionSchema } from "@/lib/waitlist";
 
 export async function POST(request: Request) {
+  const startedAt = Date.now();
+  const log = createRequestLogger(request);
   let body: unknown;
 
   try {
     body = await request.json();
   } catch {
+    log.warn("Invalid JSON payload on waitlist submission", {
+      event: "waitlist.invalid_payload",
+      status: 400,
+      durationMs: Date.now() - startedAt,
+    });
     return NextResponse.json(
       { ok: false, error: "Invalid request payload." },
       { status: 400 },
@@ -18,11 +26,34 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     const firstIssue =
       parsed.error.issues[0]?.message ?? "Please enter a valid email address.";
+    log.warn("Waitlist submission failed validation", {
+      event: "waitlist.validation_failed",
+      status: 400,
+      issueCount: parsed.error.issues.length,
+      durationMs: Date.now() - startedAt,
+    });
     return NextResponse.json({ ok: false, error: firstIssue }, { status: 400 });
   }
 
+  const emailDomain = parsed.data.email.split("@")[1] ?? "unknown";
+
   try {
     const { alreadyJoined } = await addToWaitlist(parsed.data);
+    const status = alreadyJoined ? 200 : 201;
+
+    log.info(
+      alreadyJoined
+        ? "Duplicate waitlist submission received"
+        : "Waitlist signup recorded",
+      {
+        event: alreadyJoined ? "waitlist.duplicate" : "waitlist.created",
+        status,
+        alreadyJoined,
+        source: parsed.data.source,
+        emailDomain,
+        durationMs: Date.now() - startedAt,
+      },
+    );
 
     return NextResponse.json(
       {
@@ -32,10 +63,17 @@ export async function POST(request: Request) {
           ? "You're already on the waitlist. Your invite is on the way."
           : "You're on the waitlist. We'll email your invite soon.",
       },
-      { status: alreadyJoined ? 200 : 201 },
+      { status },
     );
   } catch (error) {
-    console.error("Failed to save waitlist submission:", error);
+    log.error("Failed to save waitlist submission", {
+      event: "waitlist.save_failed",
+      status: 500,
+      source: parsed.data.source,
+      emailDomain,
+      durationMs: Date.now() - startedAt,
+      error,
+    });
     return NextResponse.json(
       {
         ok: false,
