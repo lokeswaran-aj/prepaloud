@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { InterviewSetupWizard } from "@/components/dashboard/interview-setup-wizard";
 import { requireSession } from "@/lib/auth-session";
+import { listUserJobs } from "@/lib/jobs";
 import { listUserResumes } from "@/lib/resumes";
 
 export const metadata: Metadata = {
@@ -10,8 +11,16 @@ export const metadata: Metadata = {
 
 async function WizardContent() {
   const session = await requireSession();
-  const initialResumes = await listUserResumes(session.user.id);
-  return <InterviewSetupWizard initialResumes={initialResumes} />;
+  const [initialResumes, initialJobs] = await Promise.all([
+    listUserResumes(session.user.id),
+    listUserJobs(session.user.id),
+  ]);
+  return (
+    <InterviewSetupWizard
+      initialResumes={initialResumes}
+      initialJobs={initialJobs}
+    />
+  );
 }
 
 export default function NewInterviewPage() {
