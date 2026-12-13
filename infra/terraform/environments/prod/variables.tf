@@ -80,3 +80,15 @@ variable "cloudflare_proxied" {
   type        = bool
   default     = false
 }
+
+variable "github_repository" {
+  description = "GitHub repository (owner/repo) permitted to authenticate via Workload Identity Federation."
+  type        = string
+  default     = "lokeswaran-aj/prepaloud"
+}
+
+variable "github_environment" {
+  description = "GitHub Actions environment required for production deployments."
+  type        = string
+  default     = "production"
+}
