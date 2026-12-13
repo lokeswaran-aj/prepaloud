@@ -99,27 +99,15 @@ variable "google_client_secret" {
   default     = ""
 }
 
-variable "enable_gemini_api" {
-  description = "Mount GEMINI_API_KEY from Secret Manager into Cloud Run (enable after adding a secret version or setting gemini_api_key)."
-  type        = bool
-  default     = false
-}
-
 variable "gemini_api_key" {
-  description = "Optional Gemini API key. When provided, Terraform creates a Secret Manager version and mounts it into Cloud Run."
+  description = "Optional Gemini API key. When provided, Terraform creates a Secret Manager version."
   type        = string
   sensitive   = true
   default     = ""
 }
 
-variable "enable_firecrawl_api" {
-  description = "Mount FIRECRAWL_API_KEY from Secret Manager into Cloud Run (enable after adding a secret version or setting firecrawl_api_key)."
-  type        = bool
-  default     = false
-}
-
 variable "firecrawl_api_key" {
-  description = "Optional Firecrawl API key. When provided, Terraform creates a Secret Manager version and mounts it into Cloud Run."
+  description = "Optional Firecrawl API key. When provided, Terraform creates a Secret Manager version."
   type        = string
   sensitive   = true
   default     = ""
@@ -270,9 +258,7 @@ resource "google_secret_manager_secret_iam_member" "firecrawl_api_key_access" {
 }
 
 locals {
-  mount_google_auth_secrets  = var.enable_google_auth || (var.google_client_id != "" && var.google_client_secret != "")
-  mount_gemini_api_secret    = var.enable_gemini_api || var.gemini_api_key != ""
-  mount_firecrawl_api_secret = var.enable_firecrawl_api || var.firecrawl_api_key != ""
+  mount_google_auth_secrets = var.enable_google_auth || (var.google_client_id != "" && var.google_client_secret != "")
 }
 
 resource "google_cloud_run_v2_service" "web" {
@@ -364,28 +350,22 @@ resource "google_cloud_run_v2_service" "web" {
         }
       }
 
-      dynamic "env" {
-        for_each = local.mount_gemini_api_secret ? [1] : []
-        content {
-          name = "GEMINI_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = google_secret_manager_secret.gemini_api_key.secret_id
-              version = "latest"
-            }
+      env {
+        name = "GEMINI_API_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.gemini_api_key.secret_id
+            version = "latest"
           }
         }
       }
 
-      dynamic "env" {
-        for_each = local.mount_firecrawl_api_secret ? [1] : []
-        content {
-          name = "FIRECRAWL_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = google_secret_manager_secret.firecrawl_api_key.secret_id
-              version = "latest"
-            }
+      env {
+        name = "FIRECRAWL_API_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.firecrawl_api_key.secret_id
+            version = "latest"
           }
         }
       }

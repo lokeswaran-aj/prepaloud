@@ -68,9 +68,7 @@ module "web" {
   enable_google_auth        = var.enable_google_auth
   google_client_id          = var.google_client_id
   google_client_secret      = var.google_client_secret
-  enable_gemini_api         = var.enable_gemini_api
   gemini_api_key            = var.gemini_api_key
-  enable_firecrawl_api      = var.enable_firecrawl_api
   firecrawl_api_key         = var.firecrawl_api_key
 
   depends_on = [
