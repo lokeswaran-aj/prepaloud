@@ -11,6 +11,7 @@ FROM base AS deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY web/package.json ./web/package.json
+COPY agent/package.json ./agent/package.json
 RUN pnpm install --frozen-lockfile --filter web...
 
 # 2. Build Next.js standalone bundle

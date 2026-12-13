@@ -35,6 +35,21 @@ services:
     volumes:
       - gcs_data:/storage
 
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: prepaloud-livekit
+    restart: unless-stopped
+    command:
+      - "--dev"
+      - "--bind"
+      - "0.0.0.0"
+      - "--node-ip"
+      - "127.0.0.1"
+    ports:
+      - "${LIVEKIT_PORT:-7880}:7880"
+      - "${LIVEKIT_RTC_TCP_PORT:-7881}:7881"
+      - "${LIVEKIT_RTC_UDP_PORT:-7882}:7882/udp"
+
 volumes:
   postgres_data:
   gcs_data:

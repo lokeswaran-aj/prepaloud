@@ -185,6 +185,8 @@ importers:
 
   .: {}
 
+  agent: {}
+
   web:
     dependencies:
       '@google-cloud/storage':
