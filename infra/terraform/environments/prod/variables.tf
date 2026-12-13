@@ -80,3 +80,15 @@ variable "cloudflare_proxied" {
   type        = bool
   default     = false
 }
+
+variable "posthog_project_token" {
+  description = "Optional PostHog project token (phc_...) for server-side analytics."
+  type        = string
+  default     = ""
+}
+
+variable "posthog_host" {
+  description = "Optional PostHog ingestion host (https://us.i.posthog.com or https://eu.i.posthog.com)."
+  type        = string
+  default     = ""
+}
