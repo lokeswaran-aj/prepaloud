@@ -18,13 +18,13 @@ export function LoginStudioPanel() {
       aria-label="PrepAloud voice interview studio preview"
       className="relative hidden h-full min-h-[620px] flex-col justify-between overflow-hidden rounded-[24px] border border-stage-shell-border bg-stage-shell p-8 text-[#ECEBE6] shadow-[0_28px_70px_-28px_rgba(20,20,19,0.45)] lg:flex xl:p-11"
     >
-      {/* Grounded warm amber radial light emanating from behind the AI voice medallion */}
+      {/* Grounded blue radial light emanating from behind the AI voice medallion */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute top-[20%] left-[-6%] size-[460px] rounded-full opacity-75"
         style={{
           background:
-            "radial-gradient(circle, rgba(227,155,53,0.15) 0%, rgba(227,155,53,0.04) 44%, transparent 72%)",
+            "radial-gradient(circle, rgba(46,107,246,0.18) 0%, rgba(46,107,246,0.05) 44%, transparent 72%)",
         }}
       />
 
@@ -43,7 +43,7 @@ export function LoginStudioPanel() {
       <div className="relative z-10 flex items-center justify-between border-b border-white/[0.08] pb-5">
         <div className="flex items-center gap-2.5">
           <span
-            className="size-2 rounded-full bg-signal shadow-[0_0_0_4px_rgba(227,155,53,0.18)]"
+            className="size-2 rounded-full bg-signal shadow-[0_0_0_4px_rgba(46,107,246,0.22)]"
             aria-hidden="true"
           />
           <span className="text-xs font-medium tracking-[-0.01em] text-[#F2F1EC]">

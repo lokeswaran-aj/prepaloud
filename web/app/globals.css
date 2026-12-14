@@ -5,9 +5,9 @@
 
 @layer theme {
   :root {
-    --signal: oklch(0.752 0.145 72);
-    --signal-bright: oklch(0.785 0.142 74);
-    --signal-ink: oklch(0.55 0.13 68);
+    --signal: oklch(0.58 0.19 258);
+    --signal-bright: oklch(0.68 0.17 254);
+    --signal-ink: oklch(0.46 0.19 260);
     --danger: oklch(0.52 0.15 32);
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -379,12 +379,12 @@
     animation: prepaloud-voice-bar-4 560ms ease-in-out -210ms infinite;
   }
 
-  /* Subtle Braun warm-amber acoustic aura (strictly inside dark call stage) */
+  /* Subtle studio blue acoustic aura */
   .voice-aura {
     background-image: radial-gradient(
       circle at center,
-      oklch(0.752 0.145 72 / 0.34) 0%,
-      oklch(0.752 0.145 72 / 0.12) 46%,
+      color-mix(in oklab, var(--signal) 34%, transparent) 0%,
+      color-mix(in oklab, var(--signal) 12%, transparent) 46%,
       transparent 74%
     );
     opacity: 0.14;

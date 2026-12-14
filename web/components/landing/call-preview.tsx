@@ -67,11 +67,11 @@ export function CallPreview() {
       >
         {/* Single-frame dark Bauhaus studio call shell (exact concentric radii: 20px shell - 10px padding = 10px tiles) */}
         <div className="overflow-hidden rounded-[18px] border border-stage-shell-border bg-stage-shell p-2 text-[#ECEBE6] shadow-[0_24px_60px_-24px_rgba(20,20,19,0.28),0_4px_16px_-6px_rgba(20,20,19,0.12)] sm:rounded-[20px] sm:p-2.5">
-          {/* Ultra-slim studio chrome bar — Braun amber live signal + session title + timer */}
+          {/* Ultra-slim studio chrome bar — blue live signal + session title + timer */}
           <div className="flex h-[34px] items-center justify-between px-2 pb-1.5 sm:h-[36px] sm:px-2.5 sm:pb-2">
             <div className="flex min-w-0 items-center gap-2">
               <span
-                className="size-2 shrink-0 rounded-full bg-signal shadow-[0_0_0_3px_rgba(227,155,53,0.2)]"
+                className="size-2 shrink-0 rounded-full bg-signal shadow-[0_0_0_3px_rgba(46,107,246,0.24)]"
                 aria-hidden="true"
               />
               <span className="truncate text-xs font-medium tracking-[-0.01em] text-[#F2F1EC]">
