@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { after } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
@@ -9,6 +10,7 @@ import {
 import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { verifyAgentInternalAuth } from "@/lib/livekit";
 import { logger } from "@/lib/logger";
+import { gradeInterviewSessionInBackground } from "@/lib/session-grader";
 import { completeSessionSchema } from "@/lib/session-schema";
 
 const uuidParamSchema = z.uuid();
@@ -68,12 +70,16 @@ export async function POST(
       : 0);
 
   const turns = parsed.data.transcript;
+  const shouldGrade =
+    parsed.data.status === "completed" &&
+    turns.some((turn) => turn.role === "user" && turn.text.trim().length > 0);
 
   await db.transaction(async (tx) => {
     await tx
       .update(interviewSessions)
       .set({
         status: parsed.data.status,
+        feedbackStatus: shouldGrade ? "processing" : "pending",
         endedReason: parsed.data.endedReason,
         actualDurationSec: computedDurationSec,
         transcriptTurnCount: turns.length,
@@ -122,6 +128,10 @@ export async function POST(
 
   revalidateDashboardRoutes();
 
+  if (shouldGrade) {
+    after(() => gradeInterviewSessionInBackground(id));
+  }
+
   logger.info("Interview session completed by voice agent", {
     event: "session.completed",
     sessionId: id,
@@ -129,7 +139,8 @@ export async function POST(
     endedReason: parsed.data.endedReason,
     actualDurationSec: computedDurationSec,
     transcriptTurns: turns.length,
+    gradingQueued: shouldGrade,
   });
 
-  return noStoreJson({ saved: true });
+  return noStoreJson({ saved: true, gradingQueued: shouldGrade });
 }

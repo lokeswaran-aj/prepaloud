@@ -5,6 +5,10 @@ import { interviewSessions } from "@/db/schema";
 import { noStoreJson, revalidateDashboardRoutes } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { logger } from "@/lib/logger";
+import {
+  cancelBackgroundTask,
+  sessionGradeTaskKey,
+} from "@/lib/parse-cancellation";
 import { getUserSession } from "@/lib/sessions";
 
 const uuidParamSchema = z.uuid();
@@ -58,6 +62,8 @@ export async function DELETE(
   if (deleted.length === 0) {
     return noStoreJson({ error: "Session not found." }, { status: 404 });
   }
+
+  cancelBackgroundTask(sessionGradeTaskKey(id), "deleted");
 
   logger.info("Interview session deleted", {
     event: "session.deleted",
