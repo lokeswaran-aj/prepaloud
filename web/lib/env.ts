@@ -123,3 +123,75 @@ export function getFirecrawlEnv() {
     FIRECRAWL_API_KEY: process.env.FIRECRAWL_API_KEY,
   });
 }
+
+const isProd = process.env.NODE_ENV === "production";
+
+const livekitEnvSchema = z.object({
+  LIVEKIT_URL: z
+    .string()
+    .trim()
+    .min(1, "LIVEKIT_URL is required.")
+    .default(isProd ? "" : "ws://localhost:7880"),
+  LIVEKIT_API_KEY: z
+    .string()
+    .trim()
+    .min(1, "LIVEKIT_API_KEY is required.")
+    .default(isProd ? "" : "devkey"),
+  LIVEKIT_API_SECRET: z
+    .string()
+    .trim()
+    .min(1, "LIVEKIT_API_SECRET is required.")
+    .default(isProd ? "" : "secret"),
+  LIVEKIT_AGENT_NAME: z
+    .string()
+    .trim()
+    .min(1)
+    .default("prepaloud-interviewer"),
+});
+
+export function getLiveKitEnv() {
+  const parsed = livekitEnvSchema.parse({
+    LIVEKIT_URL: process.env.LIVEKIT_URL || undefined,
+    LIVEKIT_API_KEY: process.env.LIVEKIT_API_KEY || undefined,
+    LIVEKIT_API_SECRET: process.env.LIVEKIT_API_SECRET || undefined,
+    LIVEKIT_AGENT_NAME: process.env.LIVEKIT_AGENT_NAME || undefined,
+  });
+
+  if (
+    !parsed.LIVEKIT_URL ||
+    !parsed.LIVEKIT_API_KEY ||
+    !parsed.LIVEKIT_API_SECRET
+  ) {
+    throw new Error(
+      "LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET are required in production.",
+    );
+  }
+
+  return parsed;
+}
+
+const agentInternalEnvSchema = z.object({
+  AGENT_INTERNAL_SECRET: z
+    .string()
+    .trim()
+    .min(1)
+    .default(isProd ? "" : "prepaloud-local-agent-secret"),
+});
+
+export function getAgentInternalSecret(): string {
+  const parsed = agentInternalEnvSchema.parse({
+    AGENT_INTERNAL_SECRET: process.env.AGENT_INTERNAL_SECRET || undefined,
+  });
+
+  if (!parsed.AGENT_INTERNAL_SECRET) {
+    throw new Error("AGENT_INTERNAL_SECRET is required in production.");
+  }
+
+  if (isProd && parsed.AGENT_INTERNAL_SECRET.length < 24) {
+    throw new Error(
+      "AGENT_INTERNAL_SECRET must be at least 24 characters in production.",
+    );
+  }
+
+  return parsed.AGENT_INTERNAL_SECRET;
+}
