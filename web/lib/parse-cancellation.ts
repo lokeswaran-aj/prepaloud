@@ -18,6 +18,10 @@ export function jobTaskKey(jobId: string): string {
   return `job:${jobId}`;
 }
 
+export function sessionGradeTaskKey(sessionId: string): string {
+  return `session-grade:${sessionId}`;
+}
+
 /**
  * Register an AbortController for a background parse/scrape task.
  * If an older in-process run exists for the same key (e.g. a reparse),
