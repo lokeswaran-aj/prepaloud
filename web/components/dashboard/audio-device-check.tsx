@@ -7,6 +7,10 @@ import { cn } from "@/lib/cn";
 interface AudioDeviceCheckProps {
   compact?: boolean;
   onReadyChange?: (ready: boolean) => void;
+  onDevicesChange?: (devices: {
+    micDeviceId: string;
+    speakerDeviceId: string;
+  }) => void;
 }
 
 const METER_BAR_COUNT = 12;
@@ -14,6 +18,7 @@ const METER_BAR_COUNT = 12;
 export function AudioDeviceCheck({
   compact = false,
   onReadyChange,
+  onDevicesChange,
 }: AudioDeviceCheckProps) {
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [speakers, setSpeakers] = useState<MediaDeviceInfo[]>([]);
@@ -159,6 +164,13 @@ export function AudioDeviceCheck({
       stopMicStream();
     };
   }, [stopMicStream]);
+
+  useEffect(() => {
+    onDevicesChange?.({
+      micDeviceId: selectedMic,
+      speakerDeviceId: selectedSpeaker,
+    });
+  }, [onDevicesChange, selectedMic, selectedSpeaker]);
 
   function handleTestSpeaker() {
     try {

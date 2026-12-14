@@ -30,6 +30,7 @@ export function PrepAloudMark({ className }: PrepAloudMarkProps) {
 
 interface PrepAloudAvatarProps {
   speaking?: boolean;
+  tone?: "dark" | "adaptive";
   className?: string;
 }
 
@@ -40,8 +41,10 @@ interface PrepAloudAvatarProps {
  */
 export function PrepAloudAvatar({
   speaking = true,
+  tone = "dark",
   className,
 }: PrepAloudAvatarProps) {
+  const isAdaptive = tone === "adaptive";
   return (
     <div
       data-speaking={speaking ? "true" : "false"}
@@ -50,19 +53,23 @@ export function PrepAloudAvatar({
         className,
       )}
     >
-      {/* Pre-feathered Braun amber vocal aura (zero runtime filter: blur) */}
+      {/* Pre-feathered studio blue vocal aura (zero runtime filter: blur) */}
       <span
         aria-hidden="true"
         className="voice-aura pointer-events-none absolute -inset-5 rounded-full"
       />
 
-      {/* Recessed matte charcoal acoustic ring with warm amber hardware bars */}
+      {/* Acoustic ring with signal blue bars */}
       <div
         className={cn(
           "relative flex size-full items-center justify-center rounded-full border transition-[border-color,background-color] duration-200 ease-[var(--ease-out)]",
           speaking
-            ? "border-signal/35 bg-signal/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-            : "border-white/10 bg-white/[0.03]",
+            ? isAdaptive
+              ? "border-signal/40 bg-signal/10"
+              : "border-signal/40 bg-signal/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+            : isAdaptive
+              ? "border-rule bg-surface-subtle"
+              : "border-white/10 bg-white/[0.03]",
         )}
       >
         <div
@@ -72,25 +79,49 @@ export function PrepAloudAvatar({
           <span
             className={cn(
               "voice-bar voice-bar--1 h-[44%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
-              speaking ? "bg-signal-bright" : "bg-white/40",
+              speaking
+                ? isAdaptive
+                  ? "bg-signal"
+                  : "bg-signal-bright"
+                : isAdaptive
+                  ? "bg-ink-muted/45"
+                  : "bg-white/40",
             )}
           />
           <span
             className={cn(
               "voice-bar voice-bar--2 h-[96%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
-              speaking ? "bg-signal-bright" : "bg-white/40",
+              speaking
+                ? isAdaptive
+                  ? "bg-signal"
+                  : "bg-signal-bright"
+                : isAdaptive
+                  ? "bg-ink-muted/45"
+                  : "bg-white/40",
             )}
           />
           <span
             className={cn(
               "voice-bar voice-bar--3 h-[64%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
-              speaking ? "bg-signal-bright" : "bg-white/40",
+              speaking
+                ? isAdaptive
+                  ? "bg-signal"
+                  : "bg-signal-bright"
+                : isAdaptive
+                  ? "bg-ink-muted/45"
+                  : "bg-white/40",
             )}
           />
           <span
             className={cn(
               "voice-bar voice-bar--4 h-[34%] w-[4px] rounded-full transition-[background-color] duration-200 sm:w-[4.5px]",
-              speaking ? "bg-signal-bright" : "bg-white/40",
+              speaking
+                ? isAdaptive
+                  ? "bg-signal"
+                  : "bg-signal-bright"
+                : isAdaptive
+                  ? "bg-ink-muted/45"
+                  : "bg-white/40",
             )}
           />
         </div>
