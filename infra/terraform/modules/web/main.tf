@@ -627,6 +627,13 @@ resource "google_cloud_run_v2_job" "db_migrate" {
       containers {
         image = var.migrator_image
 
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "1Gi"
+          }
+        }
+
         env {
           name = "DATABASE_URL"
           value_source {
