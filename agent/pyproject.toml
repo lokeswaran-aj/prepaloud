@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "PrepAloud LiveKit Voice AI interviewer worker powered by Gemini"
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "aiohttp>=3.11.0",
     "livekit-agents[google,silero]>=1.9.2,<2.0.0",
     "python-dotenv>=1.0.1",
 ]
@@ -47,3 +48,7 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+addopts = "-m 'not eval'"
+markers = [
+    "eval: Live LLM text-mode behavioral and simulated candidate tests (run via `pnpm test:agent:eval`)",
+]

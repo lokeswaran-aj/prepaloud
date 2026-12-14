@@ -126,6 +126,41 @@ class LatencyTracker:
         )
         return record
 
+    def to_usage_payload(self) -> dict[str, object]:
+        totals = [
+            t.e2e_latency_ms if t.e2e_latency_ms is not None else t.vad_to_audio_ms
+            for t in self.turns
+        ]
+        measured = [v for v in totals if v is not None]
+
+        llm_input = 0
+        llm_output = 0
+        tts_chars = 0
+        tts_audio = 0.0
+        stt_audio = 0.0
+
+        if self.latest_usage is not None:
+            for item in self.latest_usage.model_usage:
+                if isinstance(item, metrics.LLMModelUsage):
+                    llm_input += int(item.input_tokens)
+                    llm_output += int(item.output_tokens)
+                elif isinstance(item, metrics.TTSModelUsage):
+                    tts_chars += int(item.characters_count)
+                    tts_audio += float(item.audio_duration)
+                elif isinstance(item, metrics.STTModelUsage):
+                    stt_audio += float(item.audio_duration)
+
+        return {
+            "turnCount": len(self.turns),
+            "e2eLatencyP50Ms": round(statistics.median(measured), 1) if measured else None,
+            "e2eLatencyMeanMs": round(statistics.fmean(measured), 1) if measured else None,
+            "llmInputTokens": llm_input,
+            "llmOutputTokens": llm_output,
+            "ttsCharacters": tts_chars,
+            "ttsAudioSeconds": round(tts_audio, 2),
+            "sttAudioSeconds": round(stt_audio, 2),
+        }
+
     def log_summary(self) -> None:
         totals = [
             t.e2e_latency_ms if t.e2e_latency_ms is not None else t.vad_to_audio_ms

@@ -1321,6 +1321,7 @@ name = "prepaloud-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "livekit-agents", extra = ["google", "silero"] },
     { name = "python-dotenv" },
 ]
@@ -1335,6 +1336,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.11.0" },
     { name = "livekit-agents", extras = ["google", "silero"], specifier = ">=1.9.2,<2.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
 ]
