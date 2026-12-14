@@ -8,9 +8,11 @@ import {
 } from "@/components/dashboard/overview-library-counts";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PrepAloudAvatar } from "@/components/logo";
+import { OverviewRecentSessions } from "@/components/sessions/overview-recent-sessions";
 import { requireSession } from "@/lib/auth-session";
 import { listUserJobs } from "@/lib/jobs";
 import { listUserResumes } from "@/lib/resumes";
+import { listUserSessions } from "@/lib/sessions";
 
 export const metadata: Metadata = {
   title: "Overview",
@@ -35,6 +37,12 @@ async function ResumeCountSummary() {
   return <OverviewResumeSummary initialResumes={initialResumes} />;
 }
 
+async function RecentSessionsSummary() {
+  const session = await requireSession();
+  const initialSessions = await listUserSessions(session.user.id);
+  return <OverviewRecentSessions initialSessions={initialSessions} />;
+}
+
 export default function OverviewPage() {
   return (
     <div className="space-y-10">
@@ -49,7 +57,7 @@ export default function OverviewPage() {
           <div className="max-w-lg">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-signal-bright">
               <span
-                className="size-2 rounded-full bg-signal shadow-[0_0_0_4px_rgba(227,155,53,0.18)]"
+                className="size-2 rounded-full bg-signal shadow-[0_0_0_4px_rgba(46,107,246,0.22)]"
                 aria-hidden="true"
               />
               <span>Ten-minute voice screening</span>
@@ -110,13 +118,16 @@ export default function OverviewPage() {
           </Link>
         </div>
 
-        <div className="py-8">
-          <p className="text-sm font-medium text-ink">No recordings yet</p>
-          <p className="mt-1 max-w-md text-xs leading-relaxed text-ink-muted">
-            After your first 10-minute screening, your transcript and breakdown
-            notes will be listed here.
-          </p>
-        </div>
+        <Suspense
+          fallback={
+            <div className="space-y-3 py-5">
+              <div className="h-10 animate-pulse rounded-lg bg-rule/40" />
+              <div className="h-10 animate-pulse rounded-lg bg-rule/30" />
+            </div>
+          }
+        >
+          <RecentSessionsSummary />
+        </Suspense>
       </section>
 
       {/* Quiet hairline preparation index */}
