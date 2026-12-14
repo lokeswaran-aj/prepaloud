@@ -1,15 +1,17 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
   Loader2,
   Mic,
+  RefreshCw,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { SessionReportView } from "@/components/sessions/session-report-view";
 import { cn } from "@/lib/cn";
 import {
   formatClock,
@@ -40,18 +42,28 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
       ? polledSession
       : initialSession;
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
+  const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(
+    null,
+  );
+  const highlightTimeoutRef = useRef<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isRegrading, setIsRegrading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     return () => {
       setConfirmDelete(false);
       setErrorMessage(null);
+      setHighlightedTurnId(null);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+        highlightTimeoutRef.current = null;
+      }
     };
   }, []);
 
-  // Poll briefly while a recently-ended session finishes persisting its transcript.
+  // Poll while a session is still wrapping up or Gemini grading is in progress.
   const shouldPoll =
     session.status === "created" ||
     session.status === "in_progress" ||
@@ -64,7 +76,7 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
 
     const timer = window.setInterval(() => {
       attempts += 1;
-      if (attempts > 15) {
+      if (attempts > 30) {
         window.clearInterval(timer);
         return;
       }
@@ -80,8 +92,9 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
           if (payload.session && !cancelled) {
             setPolledSession(payload.session);
             if (
-              payload.session.status === "completed" ||
-              payload.session.status === "failed"
+              (payload.session.status === "completed" ||
+                payload.session.status === "failed") &&
+              payload.session.feedbackStatus !== "processing"
             ) {
               void revalidateSessions();
             }
@@ -121,6 +134,55 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
     return session.transcript.filter((t) => t.topicId === selectedTopicId);
   }, [selectedTopicId, session.transcript]);
 
+  async function handleRegrade() {
+    if (isRegrading) return;
+    setIsRegrading(true);
+    setErrorMessage(null);
+    try {
+      const response = await fetch(`/api/sessions/${session.id}/regrade`, {
+        method: "POST",
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        session?: SessionDetailItem;
+        error?: string;
+      };
+      if (!response.ok) {
+        setErrorMessage(
+          payload.error ?? "Could not start feedback generation.",
+        );
+        return;
+      }
+      if (payload.session) {
+        setPolledSession(payload.session);
+      }
+      void revalidateSessions();
+      router.refresh();
+    } catch {
+      setErrorMessage("Network error while starting feedback generation.");
+    } finally {
+      setIsRegrading(false);
+    }
+  }
+
+  function handleJumpToTurn(turnId: string) {
+    setSelectedTopicId(null);
+    setHighlightedTurnId(turnId);
+
+    if (highlightTimeoutRef.current !== null) {
+      window.clearTimeout(highlightTimeoutRef.current);
+    }
+
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`turn-${turnId}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+
+    highlightTimeoutRef.current = window.setTimeout(() => {
+      setHighlightedTurnId(null);
+      highlightTimeoutRef.current = null;
+    }, 2600);
+  }
+
   async function handleDelete() {
     setIsDeleting(true);
     setErrorMessage(null);
@@ -148,6 +210,13 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
   const isActive =
     session.status === "created" || session.status === "in_progress";
   const endedLabel = formatEndedReason(session.endedReason);
+  const hasUserTurns = useMemo(
+    () =>
+      session.transcript.some(
+        (turn) => turn.role === "user" && turn.text.trim().length > 0,
+      ),
+    [session.transcript],
+  );
   const hasGradedReport =
     session.feedbackStatus === "ready" &&
     session.report !== null &&
@@ -279,33 +348,83 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
         </dl>
       </header>
 
-      {/* Feedback notes section (ready for PR #3 Gemini grading payload) */}
-      <section aria-labelledby="feedback-heading" className="space-y-3">
-        <div className="flex items-baseline justify-between border-b border-rule pb-3">
+      {/* Feedback notes section */}
+      <section aria-labelledby="feedback-heading" className="space-y-5">
+        <div className="flex items-center justify-between gap-3">
           <h2
             id="feedback-heading"
             className="text-sm font-semibold tracking-[-0.01em] text-ink"
           >
             Recruiter feedback
           </h2>
-          <span className="text-xs text-ink-muted">
-            {formatFeedbackStatus(session.feedbackStatus)}
-          </span>
+          {hasGradedReport ? (
+            <button
+              type="button"
+              disabled={isRegrading}
+              onClick={() => void handleRegrade()}
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-rule bg-surface px-3 text-xs font-medium text-ink-muted transition-colors hover:border-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isRegrading ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+              )}
+              <span>{isRegrading ? "Analyzing…" : "Regenerate"}</span>
+            </button>
+          ) : (
+            <span className="text-xs text-ink-muted">
+              {formatFeedbackStatus(session.feedbackStatus)}
+            </span>
+          )}
         </div>
 
         {hasGradedReport && session.report ? (
-          <div className="space-y-4 py-2">
-            {session.report.summary ? (
-              <p className="max-w-[74ch] text-sm leading-relaxed text-ink">
-                {session.report.summary}
-              </p>
-            ) : null}
+          <SessionReportView
+            report={session.report}
+            transcript={session.transcript}
+            topicTitleMap={topicTitleMap}
+            onJumpToTurn={handleJumpToTurn}
+          />
+        ) : session.feedbackStatus === "processing" ? (
+          <div className="flex items-center gap-2.5 py-2 text-xs text-ink-muted">
+            <Loader2
+              className="size-4 shrink-0 animate-spin text-signal-ink dark:text-signal-bright"
+              aria-hidden="true"
+            />
+            <span>
+              Analyzing your answers against the job requirements and resume…
+            </span>
+          </div>
+        ) : session.status === "completed" && hasUserTurns ? (
+          <div className="flex flex-col gap-3 py-1 sm:flex-row sm:items-center sm:justify-between">
+            <p className="max-w-xl text-xs leading-relaxed text-ink-muted">
+              {session.feedbackStatus === "failed"
+                ? "Feedback generation failed for this session. Try running it again."
+                : "Your transcript is ready for scoring and coaching notes."}
+            </p>
+            <button
+              type="button"
+              disabled={isRegrading}
+              onClick={() => void handleRegrade()}
+              className="button--brand inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isRegrading ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {session.feedbackStatus === "failed"
+                  ? "Retry feedback"
+                  : "Generate feedback"}
+              </span>
+            </button>
           </div>
         ) : (
           <p className="max-w-xl py-1 text-xs leading-relaxed text-ink-muted">
             {session.status === "completed"
-              ? "Scoring and coaching notes have not been generated for this session yet."
-              : "Finish the screening call to record the transcript and recruiter notes."}
+              ? "No candidate responses were recorded during this call, so a feedback report cannot be generated."
+              : "Finish the screening call to record the transcript and generate recruiter notes."}
           </p>
         )}
       </section>
@@ -328,7 +447,7 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
         <div
           role="tablist"
           aria-label="Filter transcript by agenda topic"
-          className="flex items-center gap-5 overflow-x-auto border-b border-rule"
+          className="flex flex-wrap items-center gap-1.5 border-b border-rule pb-3"
         >
           <button
             type="button"
@@ -336,10 +455,10 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
             aria-selected={selectedTopicId === null}
             onClick={() => setSelectedTopicId(null)}
             className={cn(
-              "-mb-px shrink-0 cursor-pointer border-b-2 pb-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+              "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
               selectedTopicId === null
-                ? "border-ink font-semibold text-ink"
-                : "border-transparent text-ink-muted hover:text-ink",
+                ? "bg-surface font-semibold text-ink ring-1 ring-rule"
+                : "text-ink-muted hover:text-ink",
             )}
           >
             All topics
@@ -355,12 +474,12 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
                 aria-selected={isSelected}
                 onClick={() => setSelectedTopicId(topic.id)}
                 className={cn(
-                  "-mb-px inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 pb-2.5 text-xs whitespace-nowrap transition-colors",
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors",
                   isSelected
-                    ? "border-ink font-semibold text-ink"
+                    ? "bg-surface font-semibold text-ink ring-1 ring-rule"
                     : count === 0
-                      ? "border-transparent text-ink-muted/55 hover:text-ink-muted"
-                      : "border-transparent font-medium text-ink-muted hover:text-ink",
+                      ? "text-ink-muted/55 hover:text-ink-muted"
+                      : "font-medium text-ink-muted hover:text-ink",
                 )}
               >
                 <span>{topic.title}</span>
@@ -395,11 +514,19 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
           <ol className="divide-y divide-rule border-b border-rule">
             {visibleTurns.map((turn) => {
               const isAssistant = turn.role === "assistant";
+              const isHighlighted = highlightedTurnId === turn.id;
               const topicLabel = turn.topicId
                 ? topicTitleMap.get(turn.topicId)
                 : null;
               return (
-                <li key={turn.id} className="py-4">
+                <li
+                  key={turn.id}
+                  id={`turn-${turn.id}`}
+                  className={cn(
+                    "-mx-3 rounded-lg px-3 py-4 transition-colors duration-300",
+                    isHighlighted ? "bg-signal/10" : "",
+                  )}
+                >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span
@@ -424,7 +551,7 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
                       ) : null}
                     </div>
 
-                    <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                    <span className="text-xs tabular-nums text-ink-muted">
                       {formatClock(turn.startOffsetSec)}
                     </span>
                   </div>

@@ -13,8 +13,10 @@ import { cn } from "@/lib/cn";
 import {
   formatDurationLabel,
   formatEndedReason,
+  formatHireSignal,
   formatSessionDate,
   formatSessionStatus,
+  hireSignalBadgeClasses,
 } from "@/lib/session-handoff";
 import type {
   InterviewSessionStatus,
@@ -120,6 +122,11 @@ export function SessionsPanel({ initialSessions }: SessionsPanelProps) {
           const isConfirming = confirmDeleteId === item.id;
           const isDeleting = deletingId === item.id;
           const endedLabel = formatEndedReason(item.endedReason);
+          const isGraded =
+            item.feedbackStatus === "ready" && item.overallScore !== null;
+          const signalLabel = isGraded
+            ? formatHireSignal(item.hireSignal)
+            : null;
           const durationText =
             item.actualDurationSec !== null
               ? formatDurationLabel(item.actualDurationSec)
@@ -128,7 +135,7 @@ export function SessionsPanel({ initialSessions }: SessionsPanelProps) {
           return (
             <li
               key={item.id}
-              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -147,14 +154,16 @@ export function SessionsPanel({ initialSessions }: SessionsPanelProps) {
                       {item.jobCompany}
                     </span>
                   ) : null}
-                  <span
-                    className={cn(
-                      "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                      statusPillClasses(item.status),
-                    )}
-                  >
-                    {formatSessionStatus(item.status)}
-                  </span>
+                  {!isGraded && item.feedbackStatus !== "processing" ? (
+                    <span
+                      className={cn(
+                        "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+                        statusPillClasses(item.status),
+                      )}
+                    >
+                      {formatSessionStatus(item.status)}
+                    </span>
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-ink-muted">
@@ -173,23 +182,49 @@ export function SessionsPanel({ initialSessions }: SessionsPanelProps) {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
-                {isActive ? (
-                  <Link
-                    href={`/app/sessions/${item.id}/live`}
-                    className="button--brand inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold"
-                  >
-                    <Mic className="size-3.5" aria-hidden="true" />
-                    <span>Rejoin room</span>
-                  </Link>
-                ) : (
-                  <Link
-                    href={`/app/sessions/${item.id}`}
-                    className="inline-flex h-8 items-center rounded-lg border border-rule bg-surface px-3 text-xs font-medium text-ink transition-colors hover:border-ink-muted"
-                  >
-                    View transcript
-                  </Link>
-                )}
+              <div className="flex shrink-0 items-center gap-3">
+                {isGraded ? (
+                  <div className="flex items-baseline gap-2 pr-1 text-right">
+                    <span className="text-sm font-semibold tabular-nums text-ink">
+                      {item.overallScore}
+                      <span className="text-xs font-normal text-ink-muted">
+                        /100
+                      </span>
+                    </span>
+                    {signalLabel ? (
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+                          hireSignalBadgeClasses(item.hireSignal),
+                        )}
+                      >
+                        {signalLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : item.feedbackStatus === "processing" ? (
+                  <span className="pr-1 text-xs font-medium text-signal-ink dark:text-signal-bright">
+                    Analyzing…
+                  </span>
+                ) : null}
+
+                <div className="flex items-center gap-2">
+                  {isActive ? (
+                    <Link
+                      href={`/app/sessions/${item.id}/live`}
+                      className="button--brand inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold"
+                    >
+                      <Mic className="size-3.5" aria-hidden="true" />
+                      <span>Rejoin room</span>
+                    </Link>
+                  ) : (
+                    <Link
+                      href={`/app/sessions/${item.id}`}
+                      className="inline-flex h-8 items-center rounded-lg border border-rule bg-surface px-3 text-xs font-medium text-ink transition-colors hover:border-ink-muted"
+                    >
+                      {isGraded ? "View report" : "View transcript"}
+                    </Link>
+                  )}
 
                 {isConfirming ? (
                   <div className="inline-flex items-center gap-1.5">
@@ -229,6 +264,7 @@ export function SessionsPanel({ initialSessions }: SessionsPanelProps) {
                     <Trash2 className="size-3.5" aria-hidden="true" />
                   </button>
                 )}
+                </div>
               </div>
             </li>
           );
