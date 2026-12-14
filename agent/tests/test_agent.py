@@ -13,10 +13,21 @@ from livekit.plugins import google
 from livekit.plugins.google.beta import gemini_stt
 
 from prepaloud_agent import config as config_mod
+from prepaloud_agent.backend import (
+    AgendaTopic,
+    InterviewAgenda,
+    SessionContext,
+    parse_session_id_from_metadata,
+)
 from prepaloud_agent.config import AgentConfig
 from prepaloud_agent.main import build_llm, build_tts
 from prepaloud_agent.metrics import LatencyTracker
 from prepaloud_agent.stt import FlushingGeminiSTT, _FlushingRecognizeStream, create_gemini_stt
+from prepaloud_agent.workflow import (
+    InterviewWorkflow,
+    TranscriptRecorder,
+    build_interview_instructions,
+)
 
 
 def _clear_agent_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,3 +254,125 @@ def test_latency_tracker_records_chat_message_metrics_and_ignores_greeting() -> 
     tracker.on_user_state_changed("speaking", "listening", now=20.0)
     tracker.on_user_state_changed("listening", "speaking", now=20.2)
     assert tracker.on_agent_state_changed("speaking", now=20.5) is None
+
+    payload = tracker.to_usage_payload()
+    assert payload["turnCount"] == 1
+    assert payload["e2eLatencyP50Ms"] == pytest.approx(1380.0)
+
+
+def test_parse_session_id_from_metadata() -> None:
+    assert parse_session_id_from_metadata('{"sessionId": "abc-123"}') == "abc-123"
+    assert parse_session_id_from_metadata("") is None
+    assert parse_session_id_from_metadata("not-json") is None
+    assert parse_session_id_from_metadata('{"other": 1}') is None
+
+
+def _sample_session_context(total_sec: int = 600) -> SessionContext:
+    return SessionContext(
+        session_id="sess-1",
+        room_name="prepaloud-sess-1",
+        candidate_name="Lokeswaran",
+        job_title="Senior Full-Stack Engineer",
+        job_company="Stripe",
+        target_duration_sec=total_sec,
+        agenda=InterviewAgenda(
+            total_duration_sec=total_sec,
+            topics=[
+                AgendaTopic(id="intro", title="Intro & background", kind="intro", duration_sec=60),
+                AgendaTopic(
+                    id="topic-1-frontend",
+                    title="Frontend Architecture",
+                    kind="topic",
+                    duration_sec=225,
+                    focus_areas=["React rendering", "Next.js caching"],
+                ),
+                AgendaTopic(
+                    id="topic-2-backend",
+                    title="Backend & Databases",
+                    kind="topic",
+                    duration_sec=225,
+                    focus_areas=["PostgreSQL indexing"],
+                ),
+                AgendaTopic(id="wrap-up", title="Wrap-up", kind="wrap_up", duration_sec=90),
+            ],
+        ),
+        parsed_resume={"name": "Lokeswaran", "skills": ["TypeScript", "Next.js", "PostgreSQL"]},
+        parsed_job={"title": "Senior Full-Stack Engineer", "mustHaveSkills": ["React", "SQL"]},
+        custom_vocabulary=["Stripe", "Next.js", "PostgreSQL"],
+    )
+
+
+def test_build_interview_instructions_includes_resume_job_and_agenda() -> None:
+    ctx = _sample_session_context()
+    prompt = build_interview_instructions(ctx)
+
+    assert "Lokeswaran" in prompt
+    assert "Senior Full-Stack Engineer at Stripe" in prompt
+    assert "Frontend Architecture" in prompt
+    assert "Backend & Databases" in prompt
+    assert "advance_topic" in prompt
+
+
+def test_transcript_recorder_computes_audio_aligned_offsets() -> None:
+    recorder = TranscriptRecorder(started_wall_time=1000.0)
+    recorder._get_active_topic_id = lambda: "topic-1-frontend"
+
+    msg = llm.ChatMessage(
+        role="user",
+        content=["We migrated to Drizzle ORM."],
+        metrics={"started_speaking_at": 1012.5, "stopped_speaking_at": 1016.2},
+    )
+    turn = recorder.record_message(msg)
+    assert turn is not None
+    assert turn.topic_id == "topic-1-frontend"
+    assert turn.start_offset_sec == pytest.approx(12.5)
+    assert turn.end_offset_sec == pytest.approx(16.2)
+    assert turn.to_payload()["startOffsetSec"] == 12.5
+
+
+async def test_workflow_pacing_injects_nudge_and_one_minute_warning() -> None:
+    ctx = _sample_session_context(total_sec=600)
+    workflow = InterviewWorkflow(ctx)
+
+    class _FakeAgent:
+        def __init__(self) -> None:
+            self.chat_ctx = llm.ChatContext()
+            self.injected: list[str] = []
+
+        async def update_chat_ctx(self, new_ctx: llm.ChatContext) -> None:
+            self.chat_ctx = new_ctx
+            last = new_ctx.items[-1]
+            if isinstance(last, llm.ChatMessage) and last.text_content:
+                self.injected.append(last.text_content)
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.shutdown_called = False
+
+        def shutdown(self, *, drain: bool = True) -> None:
+            self.shutdown_called = True
+
+    agent = _FakeAgent()
+    session = _FakeSession()
+
+    # Simulate t=45s (15s before 60s intro ends) -> soft nudge injected once.
+    workflow.started_monotonic -= 45.0
+    assert await workflow.check_pacing_tick(session, agent) is False  # type: ignore[arg-type]
+    assert len(agent.injected) == 1
+    assert "[PACE UPDATE]" in agent.injected[0]
+    assert "Frontend Architecture" in agent.injected[0]
+
+    # Simulate t=545s (55s remaining) -> 1-minute warning injected and jumped to wrap-up.
+    workflow.started_monotonic -= 500.0
+    assert await workflow.check_pacing_tick(session, agent) is False  # type: ignore[arg-type]
+    assert any("[TIME WARNING]" in note for note in agent.injected)
+    assert workflow.current_topic_id == "wrap-up"
+
+    # Stopping the workflow freezes elapsed_sec and suppresses any further pacing ticks.
+    workflow.mark_stopped()
+    frozen = workflow.elapsed_sec
+    injected_before = len(agent.injected)
+    await asyncio.sleep(0.05)
+    assert workflow.elapsed_sec == pytest.approx(frozen)
+    assert await workflow.check_pacing_tick(session, agent) is True  # type: ignore[arg-type]
+    assert len(agent.injected) == injected_before
