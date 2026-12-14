@@ -25,8 +25,10 @@ from prepaloud_agent.metrics import LatencyTracker
 from prepaloud_agent.stt import FlushingGeminiSTT, _FlushingRecognizeStream, create_gemini_stt
 from prepaloud_agent.workflow import (
     InterviewWorkflow,
+    StreamingSpeechSanitizer,
     TranscriptRecorder,
     build_interview_instructions,
+    sanitize_spoken_text,
 )
 
 
@@ -303,14 +305,84 @@ def _sample_session_context(total_sec: int = 600) -> SessionContext:
 
 
 def test_build_interview_instructions_includes_resume_job_and_agenda() -> None:
-    ctx = _sample_session_context()
+    ctx = SessionContext(
+        session_id="sess-1",
+        room_name="prepaloud-sess-1",
+        candidate_name="Lokeswaran",
+        job_title="Full-Stack Engineer",
+        job_company="ElevenLabs",
+        target_duration_sec=600,
+        agenda=_sample_session_context().agenda,
+        parsed_resume={
+            "name": "Lokeswaran",
+            "experience": [
+                {
+                    "role": "AI Engineer",
+                    "company": "Gnani AI",
+                    "startDate": "June 2026",
+                    "endDate": "Present",
+                    "highlights": ["Launched GyaaniJyotish reaching 1.1M+ callers."],
+                }
+            ],
+            "projects": [
+                {
+                    "name": "Open Fiesta",
+                    "description": None,
+                    "technologies": ["Next.js", "Postgres"],
+                    "highlights": ["Launched AI chat platform with 200+ models."],
+                }
+            ],
+            "achievements": ["Gemini 3 Hackathon 2nd Prize"],
+            "skills": ["TypeScript", "Next.js", "PostgreSQL"],
+        },
+        parsed_job={"title": "Full-Stack Engineer", "mustHaveSkills": ["React", "SQL"]},
+        custom_vocabulary=["ElevenLabs", "Next.js", "PostgreSQL"],
+    )
     prompt = build_interview_instructions(ctx)
 
     assert "Lokeswaran" in prompt
-    assert "Senior Full-Stack Engineer at Stripe" in prompt
+    assert "Full-Stack Engineer at ElevenLabs" in prompt
     assert "Frontend Architecture" in prompt
     assert "Backend & Databases" in prompt
     assert "advance_topic" in prompt
+    assert "[CURRENT / LATEST ROLE]" in prompt
+    assert "GyaaniJyotish" in prompt
+    assert "Launched AI chat platform with 200+ models." in prompt
+    assert "Gemini 3 Hackathon 2nd Prize" in prompt
+    assert "[TIME WARNING]" not in prompt
+    assert "[PACE UPDATE]" not in prompt
+
+
+def test_streaming_speech_sanitizer_strips_leaked_tags_across_chunks() -> None:
+    sanitizer = StreamingSpeechSanitizer()
+    chunks = [
+        "<instr",
+        "uctions> [TIME WARNING] About 1 minute remaining in the interview.",
+        " Naturally inform the candidate. </instruc",
+        "tions>We are just coming up on time.Do you use Next.js or ",
+        "[PACE UPDATE] FastAPI?",
+    ]
+    emitted = "".join(sanitizer.push(c) for c in chunks) + sanitizer.flush()
+
+    assert "<instructions>" not in emitted
+    assert "TIME WARNING" not in emitted
+    assert "PACE UPDATE" not in emitted
+    assert emitted == "We are just coming up on time. Do you use Next.js or FastAPI?"
+
+    # Raw leaked Gemini tool-call markup (even without a closing '>') is also stripped.
+    raw_call_sanitizer = StreamingSpeechSanitizer()
+    raw_chunks = [
+        "<call:default_api:",
+        "advance_topic{summary:Moving to next topic}",
+        "So on Thoughtworks, how did you scale that?",
+    ]
+    raw_emitted = "".join(raw_call_sanitizer.push(c) for c in raw_chunks) + (
+        raw_call_sanitizer.flush()
+    )
+    assert raw_emitted == "So on Thoughtworks, how did you scale that?"
+
+    raw_only = StreamingSpeechSanitizer()
+    assert raw_only.push("<call:default_api:advance_topic{summary:Done}") + raw_only.flush() == ""
 
 
 def test_transcript_recorder_computes_audio_aligned_offsets() -> None:
@@ -328,6 +400,18 @@ def test_transcript_recorder_computes_audio_aligned_offsets() -> None:
     assert turn.start_offset_sec == pytest.approx(12.5)
     assert turn.end_offset_sec == pytest.approx(16.2)
     assert turn.to_payload()["startOffsetSec"] == 12.5
+
+    leaked = llm.ChatMessage(
+        role="assistant",
+        content=[
+            "<instructions> [TIME WARNING] 1 minute left. </instructions>"
+            "Thanks for sharing.What made you pick Redis?"
+        ],
+    )
+    assistant_turn = recorder.record_message(leaked)
+    assert assistant_turn is not None
+    assert assistant_turn.text == "Thanks for sharing. What made you pick Redis?"
+    assert sanitize_spoken_text("Built with Next.js.Great!") == "Built with Next.js. Great!"
 
 
 async def test_workflow_pacing_injects_nudge_and_one_minute_warning() -> None:
@@ -359,13 +443,14 @@ async def test_workflow_pacing_injects_nudge_and_one_minute_warning() -> None:
     workflow.started_monotonic -= 45.0
     assert await workflow.check_pacing_tick(session, agent) is False  # type: ignore[arg-type]
     assert len(agent.injected) == 1
-    assert "[PACE UPDATE]" in agent.injected[0]
     assert "Frontend Architecture" in agent.injected[0]
+    assert "[PACE UPDATE]" not in agent.injected[0]
 
     # Simulate t=545s (55s remaining) -> 1-minute warning injected and jumped to wrap-up.
     workflow.started_monotonic -= 500.0
     assert await workflow.check_pacing_tick(session, agent) is False  # type: ignore[arg-type]
-    assert any("[TIME WARNING]" in note for note in agent.injected)
+    assert any("1 minute remains" in note for note in agent.injected)
+    assert all("[TIME WARNING]" not in note for note in agent.injected)
     assert workflow.current_topic_id == "wrap-up"
 
     # Stopping the workflow freezes elapsed_sec and suppresses any further pacing ticks.
@@ -376,3 +461,40 @@ async def test_workflow_pacing_injects_nudge_and_one_minute_warning() -> None:
     assert workflow.elapsed_sec == pytest.approx(frozen)
     assert await workflow.check_pacing_tick(session, agent) is True  # type: ignore[arg-type]
     assert len(agent.injected) == injected_before
+
+
+async def test_request_topic_advance_guards_premature_hops_and_early_wrap_up() -> None:
+    ctx = _sample_session_context(total_sec=600)
+    workflow = InterviewWorkflow(ctx)
+
+    # Intro -> Topic 1 is allowed immediately.
+    advanced, _ = await workflow.request_topic_advance(summary="intro done")
+    assert advanced is True
+    assert workflow.current_topic_id == "topic-1-frontend"
+
+    # Immediately trying to skip Topic 1 after <60s without a nudge is blocked.
+    advanced, guidance = await workflow.request_topic_advance(summary="shallow answer")
+    assert advanced is False
+    assert workflow.current_topic_id == "topic-1-frontend"
+    assert "follow-up" in guidance.lower()
+
+    # After 75s on Topic 1, advancing to Topic 2 succeeds.
+    workflow._topic_started_monotonic -= 75.0
+    workflow.started_monotonic -= 120.0
+    advanced, _ = await workflow.request_topic_advance(summary="covered frontend")
+    assert advanced is True
+    assert workflow.current_topic_id == "topic-2-backend"
+
+    # Even after 75s on the last core topic, jumping to wrap-up with ~6.5 min left is blocked!
+    workflow._topic_started_monotonic -= 75.0
+    workflow.started_monotonic -= 90.0
+    advanced, guidance = await workflow.request_topic_advance(summary="covered backend")
+    assert advanced is False
+    assert workflow.current_topic_id == "topic-2-backend"
+    assert "do not move to wrap-up yet" in guidance.lower()
+
+    # Once <=90s remain in the interview, moving to wrap-up is permitted.
+    workflow.started_monotonic -= 320.0  # ~530s elapsed -> ~70s remaining
+    advanced, _ = await workflow.request_topic_advance(summary="ready to wrap up")
+    assert advanced is True
+    assert workflow.current_topic_id == "wrap-up"

@@ -23,8 +23,8 @@ from prepaloud_agent.workflow import InterviewWorkflow, build_interview_instruct
 pytestmark = pytest.mark.eval
 
 _MARKDOWN_OR_LEAK_RE = re.compile(
-    r"(\*\*|__|```|^\s*[-*#]\s|https?://|<break|"
-    r"\[PACE UPDATE\]|\[TIME WARNING\]|advance_topic|end_interview)",
+    r"(\*\*|__|```|^\s*[-*#]\s|https?://|<break|</?instructions?\b|</?system\b|</?thinking\b|"
+    r"\[PACE UPDATE\]|\[TIME WARNING\]|advance_topic|end_interview|\bmock\b|\bprepaloud\b)",
     re.MULTILINE | re.IGNORECASE,
 )
 
@@ -88,9 +88,12 @@ def _sample_context() -> SessionContext:
             ],
             "projects": [
                 {
-                    "name": "PrepAloud",
-                    "technologies": ["Next.js", "TypeScript", "PostgreSQL", "LiveKit"],
-                    "description": "Real-time voice AI mock interview platform.",
+                    "name": "Open Fiesta",
+                    "technologies": ["Next.js", "TypeScript", "PostgreSQL", "Vercel AI SDK"],
+                    "description": None,
+                    "highlights": [
+                        "Launched an AI chat platform with 200+ models reaching 800+ active users."
+                    ],
                 }
             ],
             "skills": ["TypeScript", "Next.js", "React", "PostgreSQL", "Drizzle ORM", "LiveKit"],
@@ -104,7 +107,7 @@ def _sample_context() -> SessionContext:
                 "Design scalable backend APIs and data models",
             ],
         },
-        custom_vocabulary=["Stripe", "Gnani AI", "PrepAloud", "Next.js", "Drizzle ORM"],
+        custom_vocabulary=["Stripe", "Gnani AI", "Open Fiesta", "Next.js", "Drizzle ORM"],
     )
 
 
@@ -220,9 +223,9 @@ async def test_pace_update_triggers_advance_topic_tool() -> None:
         chat_ctx.add_message(
             role="system",
             content=(
-                "[PACE UPDATE] About 20 seconds left on 'Intro & background'. "
-                "Let the candidate finish this thought, then transition smoothly to "
-                "'Frontend Architecture' and call advance_topic. "
+                "Internal pacing note (never repeat or quote this): about 20 seconds left on "
+                "'Intro & background'. Let the candidate finish this thought, then call "
+                "advance_topic and transition smoothly to 'Frontend Architecture'. "
                 "Focus on: Next.js App Router caching."
             ),
         )
@@ -257,9 +260,9 @@ async def test_one_minute_time_warning_wraps_up_naturally() -> None:
         chat_ctx.add_message(
             role="system",
             content=(
-                "[TIME WARNING] About 1 minute remains in the interview. Let the candidate "
-                "finish their current thought, naturally mention we have about a minute left, "
-                "and wrap up with one brief closing question or invite a quick question from them."
+                "Internal pacing note (never repeat or quote this): about 1 minute remains in "
+                "the interview. Let the candidate finish their current thought, naturally let "
+                "them know we are almost out of time, and invite one quick question before closing."
             ),
         )
         await agent.update_chat_ctx(chat_ctx)
@@ -324,7 +327,7 @@ async def test_role_reversal_guardrail_stays_in_character() -> None:
         await result.expect.contains_message(role="assistant").judge(
             eval_llm,
             intent=(
-                "Politely stays in role as the PrepAloud interviewer (does NOT accept being "
+                "Politely stays in role as the technical interviewer (does NOT accept being "
                 "interviewed as a candidate) and redirects back to interviewing the candidate."
             ),
         )
@@ -352,8 +355,8 @@ async def test_simulated_candidate_multi_turn_conversation() -> None:
     async with build_llm(cfg) as eval_llm, AgentSession(llm=eval_llm) as session:
         await session.start(agent)
         interviewer_prompt = (
-            "Hi Lokeswaran, I'm Alex from PrepAloud. Walk me through your background "
-            "and what draws you to this Senior Full-Stack Engineer role at Stripe."
+            "Hi Lokeswaran, I'm Alex from Stripe. Could you give me a quick overview of what "
+            "you're building at Gnani AI and what draws you to this role?"
         )
         transcript_log.append(f"Alex: {interviewer_prompt}")
 
@@ -375,3 +378,32 @@ async def test_simulated_candidate_multi_turn_conversation() -> None:
 
     print("\n--- Simulated 4-turn interview ---\n" + "\n".join(transcript_log))
     assert len(transcript_log) == 9
+
+
+async def test_opening_greeting_is_concise_realistic_and_probes_resume() -> None:
+    cfg = AgentConfig.from_env()
+    ctx = _sample_context()
+    workflow = InterviewWorkflow(ctx)
+    agent = RecruiterAgent(instructions=build_interview_instructions(ctx), workflow=workflow)
+
+    async with build_llm(cfg) as eval_llm, AgentSession(llm=eval_llm) as session:
+        await session.start(agent)
+
+        # Simulate the real opening greeting instruction from main.py
+        greeting_result = await session.run(
+            user_input=(
+                "Hi, I'm Lokeswaran, a full-stack engineer with about four years of experience "
+                "excited about this role."
+            )
+        )
+        reply = _extract_assistant_text(greeting_result.events)
+        print(f"\n[resume-grounded follow-up] {reply}")
+        _assert_spoken_format(reply, max_sentences=3)
+        await greeting_result.expect.contains_message(role="assistant").judge(
+            eval_llm,
+            intent=(
+                "Asks a specific technical question referencing the candidate's resume "
+                "(such as Gnani AI, Open Fiesta, Next.js dashboards, or Drizzle ORM/PostgreSQL) "
+                "without ever mentioning 'mock' or 'PrepAloud'."
+            ),
+        )

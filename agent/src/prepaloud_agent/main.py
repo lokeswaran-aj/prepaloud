@@ -292,29 +292,37 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         await background_audio.start(room=ctx.room, agent_session=session)
 
     if session_context is not None:
-        role_desc = (
-            f"{session_context.job_title} at {session_context.job_company}"
-            if session_context.job_company
-            else session_context.job_title
+        first_name = (
+            session_context.candidate_name.strip().split()[0]
+            if session_context.candidate_name.strip()
+            else "there"
+        )
+        company_intro = (
+            f" from {session_context.job_company}" if session_context.job_company else ""
         )
         first_topic = session_context.agenda.topics[0] if session_context.agenda.topics else None
         opening_prompt = (
             first_topic.guiding_questions[0]
             if first_topic and first_topic.guiding_questions
-            else f"Briefly walk me through your background and interest in this {role_desc} role."
+            else (
+                "Could you give me a quick overview of your current work and what draws you to "
+                f"this {session_context.job_title} role?"
+            )
         )
         await session.generate_reply(
             instructions=(
-                f"Greet {session_context.candidate_name} warmly as Alex from PrepAloud for their "
-                f"mock screening for {role_desc}, then ask this opening question concisely: "
-                f"{opening_prompt}"
+                f"Open the interview in 1 to 2 brief, natural spoken sentences total. "
+                f"Greet {first_name} as Alex{company_intro}, then ask this opening question: "
+                f"{opening_prompt} "
+                "Keep it crisp like a real interviewer — never say 'mock', 'practice', "
+                "'screening simulation', or 'PrepAloud'."
             )
         )
     else:
         await session.generate_reply(
             instructions=(
-                "Greet the candidate warmly as Alex from PrepAloud, say you're excited to run a "
-                "quick mock screening interview, and ask what role they're preparing for today."
+                "Greet the candidate warmly as Alex in 1 to 2 brief spoken sentences and ask "
+                "what role they're interviewing for today. Never say 'mock' or 'PrepAloud'."
             )
         )
 
