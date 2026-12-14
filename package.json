@@ -8,6 +8,7 @@
     "dev:agent": "pnpm --filter agent dev",
     "dev:agent:console": "pnpm --filter agent console",
     "test:agent": "pnpm --filter agent test",
+    "test:agent:eval": "pnpm --filter agent test:eval",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",

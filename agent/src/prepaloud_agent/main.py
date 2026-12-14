@@ -20,10 +20,20 @@ from livekit.agents import (
 )
 from livekit.plugins import google, silero
 
+from prepaloud_agent.backend import (
+    AgentBackendClient,
+    SessionContext,
+    parse_session_id_from_metadata,
+)
 from prepaloud_agent.config import AgentConfig, load_agent_env
 from prepaloud_agent.metrics import LatencyTracker
 from prepaloud_agent.persona import SAMPLE_CUSTOM_VOCABULARY, RecruiterAgent
 from prepaloud_agent.stt import create_gemini_stt
+from prepaloud_agent.workflow import (
+    InterviewWorkflow,
+    TranscriptRecorder,
+    build_interview_instructions,
+)
 
 # Ensure .env.local / .env and GOOGLE_GENAI_API_VERSION=v1beta are loaded before CLI startup.
 load_agent_env()
@@ -139,9 +149,26 @@ server.setup_fnc = prewarm
 @server.rtc_session(agent_name="prepaloud-interviewer")
 async def entrypoint(ctx: agents.JobContext) -> None:
     config = AgentConfig.from_env()
+    session_id = parse_session_id_from_metadata(ctx.job.metadata)
+    backend = AgentBackendClient(
+        base_url=config.api_base_url,
+        internal_secret=config.api_internal_secret,
+    )
+
+    session_context: SessionContext | None = None
+    workflow: InterviewWorkflow | None = None
+    recorder: TranscriptRecorder | None = None
+
+    if session_id:
+        logger.info("Fetching interview session context for session_id=%s", session_id)
+        session_context = await backend.fetch_session_context(session_id)
+        workflow = InterviewWorkflow(session_context)
+        recorder = TranscriptRecorder(started_wall_time=workflow.started_wall_time)
+
     logger.info(
-        "Starting PrepAloud voice agent | stt=%s (%s, flush=%s, preflight=%s) "
+        "Starting PrepAloud voice agent | session=%s | stt=%s (%s, flush=%s, preflight=%s) "
         "| llm=%s (thinking=%s) | tts=%s (%s)",
+        session_id or "standalone",
         config.stt_model,
         config.stt_language,
         config.stt_flush_on_vad,
@@ -152,9 +179,23 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         config.tts_voice,
     )
 
-    session = build_session(config, vad=ctx.proc.userdata.get("vad"))
+    custom_vocab = (
+        session_context.custom_vocabulary
+        if session_context and session_context.custom_vocabulary
+        else SAMPLE_CUSTOM_VOCABULARY
+    )
+
+    session = build_session(
+        config,
+        vad=ctx.proc.userdata.get("vad"),
+        custom_vocabulary=custom_vocab,
+    )
     tracker = LatencyTracker(stt_flush_enabled=config.stt_flush_on_vad)
     tracker.attach(session)
+
+    if workflow is not None and recorder is not None:
+        workflow.bind_user_state(session)
+        recorder.attach(session, get_active_topic_id=lambda: workflow.current_topic_id)
 
     away_nudges = 0
 
@@ -177,18 +218,55 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             )
         elif away_nudges >= 2:
             logger.info("Candidate inactive after follow-up prompt; shutting down session.")
+            if workflow is not None:
+                workflow.ended_reason = "user_away"
             session.shutdown(drain=False)
 
     background_audio: BackgroundAudioPlayer | None = None
+    persisted = False
+
+    @session.on("close")
+    def _on_session_close(_ev: object) -> None:
+        if workflow is not None:
+            workflow.mark_stopped()
+        ctx.shutdown(reason=workflow.ended_reason if workflow is not None else "session_closed")
 
     async def _on_shutdown() -> None:
+        nonlocal persisted
+        if workflow is not None:
+            await workflow.stop_pacing()
         if background_audio is not None:
             await background_audio.aclose()
         tracker.log_summary()
 
+        if not persisted and session_id and workflow is not None and recorder is not None:
+            persisted = True
+            await backend.complete_session(
+                session_id,
+                status="completed",
+                ended_reason=workflow.ended_reason,
+                actual_duration_sec=int(round(workflow.elapsed_sec)),
+                transcript=recorder.turns,
+                usage=tracker.to_usage_payload(),
+            )
+
     ctx.add_shutdown_callback(_on_shutdown)
 
-    await session.start(room=ctx.room, agent=RecruiterAgent())
+    agent = (
+        RecruiterAgent(
+            instructions=build_interview_instructions(session_context),
+            workflow=workflow,
+        )
+        if session_context is not None and workflow is not None
+        else RecruiterAgent()
+    )
+
+    await session.start(room=ctx.room, agent=agent)
+
+    if workflow is not None:
+        workflow.start_pacing(session, agent, ctx.room)
+        if recorder is not None:
+            recorder.started_wall_time = workflow.started_wall_time
 
     if config.enable_thinking_audio and ctx.room.isconnected():
         background_audio = BackgroundAudioPlayer(
@@ -196,12 +274,32 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         )
         await background_audio.start(room=ctx.room, agent_session=session)
 
-    await session.generate_reply(
-        instructions=(
-            "Greet the candidate warmly as Alex from PrepAloud, say you're excited to run a "
-            "quick mock screening interview, and ask what role they're preparing for today."
+    if session_context is not None:
+        role_desc = (
+            f"{session_context.job_title} at {session_context.job_company}"
+            if session_context.job_company
+            else session_context.job_title
         )
-    )
+        first_topic = session_context.agenda.topics[0] if session_context.agenda.topics else None
+        opening_prompt = (
+            first_topic.guiding_questions[0]
+            if first_topic and first_topic.guiding_questions
+            else f"Briefly walk me through your background and interest in this {role_desc} role."
+        )
+        await session.generate_reply(
+            instructions=(
+                f"Greet {session_context.candidate_name} warmly as Alex from PrepAloud for their "
+                f"mock screening for {role_desc}, then ask this opening question concisely: "
+                f"{opening_prompt}"
+            )
+        )
+    else:
+        await session.generate_reply(
+            instructions=(
+                "Greet the candidate warmly as Alex from PrepAloud, say you're excited to run a "
+                "quick mock screening interview, and ask what role they're preparing for today."
+            )
+        )
 
 
 def cli() -> None:

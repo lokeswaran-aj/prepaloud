@@ -21,6 +21,7 @@
     "better-auth": "^1.7.30",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
+    "livekit-server-sdk": "^2.20.2",
     "lucide-react": "^1.90.0",
     "mammoth": "^1.13.1",
     "motion": "^15.0.2",

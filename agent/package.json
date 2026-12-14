@@ -9,6 +9,7 @@
     "format": "uv run ruff format .",
     "typecheck": "uv run mypy",
     "test": "uv run pytest",
+    "test:eval": "uv run pytest -m eval -v -s",
     "build": "uv run python -m compileall -q src"
   }
 }

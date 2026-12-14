@@ -16,6 +16,8 @@ DEFAULT_LLM_THINKING_LEVEL: ThinkingLevel = "minimal"
 DEFAULT_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 DEFAULT_TTS_VOICE = "Zephyr"
 DEFAULT_AGENT_NAME = "prepaloud-interviewer"
+DEFAULT_API_BASE_URL = "http://localhost:3000"
+DEFAULT_API_INTERNAL_SECRET = "prepaloud-local-agent-secret"
 
 _VALID_THINKING_LEVELS: set[str] = {"minimal", "low", "medium", "high"}
 
@@ -89,6 +91,8 @@ class AgentConfig:
     tts_voice: str = DEFAULT_TTS_VOICE
     enable_thinking_audio: bool = False
     agent_name: str = DEFAULT_AGENT_NAME
+    api_base_url: str = DEFAULT_API_BASE_URL
+    api_internal_secret: str = DEFAULT_API_INTERNAL_SECRET
     vad_min_silence_duration: float = 0.25
     min_endpointing_delay: float = 0.45
     max_endpointing_delay: float = 2.0
@@ -123,6 +127,14 @@ class AgentConfig:
             enable_thinking_audio=_parse_bool(os.getenv("ENABLE_THINKING_AUDIO"), default=False),
             agent_name=os.getenv("LIVEKIT_AGENT_NAME", DEFAULT_AGENT_NAME).strip()
             or DEFAULT_AGENT_NAME,
+            api_base_url=(
+                os.getenv("PREPALOUD_API_URL", DEFAULT_API_BASE_URL).strip().rstrip("/")
+                or DEFAULT_API_BASE_URL
+            ),
+            api_internal_secret=(
+                os.getenv("AGENT_INTERNAL_SECRET", DEFAULT_API_INTERNAL_SECRET).strip()
+                or DEFAULT_API_INTERNAL_SECRET
+            ),
             vad_min_silence_duration=_parse_float(
                 os.getenv("VAD_MIN_SILENCE_DURATION"), default=0.25
             ),

@@ -6,9 +6,11 @@ import {
   useLiveResource,
 } from "@/lib/live-resource";
 import type { ResumeListItem } from "@/lib/resume-schema";
+import type { SessionListItem } from "@/lib/session-schema";
 
 export const RESUMES_RESOURCE_KEY = "/api/resumes";
 export const JOBS_RESOURCE_KEY = "/api/jobs";
+export const SESSIONS_RESOURCE_KEY = "/api/sessions";
 
 export function extractResumes(payload: unknown): ResumeListItem[] | null {
   if (
@@ -34,6 +36,18 @@ export function extractJobs(payload: unknown): JobListItem[] | null {
   return null;
 }
 
+export function extractSessions(payload: unknown): SessionListItem[] | null {
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "sessions" in payload &&
+    Array.isArray((payload as { sessions: unknown }).sessions)
+  ) {
+    return (payload as { sessions: SessionListItem[] }).sessions;
+  }
+  return null;
+}
+
 export function useLiveResumes(initialResumes: ResumeListItem[]) {
   return useLiveResource<ResumeListItem[]>({
     key: RESUMES_RESOURCE_KEY,
@@ -52,6 +66,21 @@ export function useLiveJobs(initialJobs: JobListItem[]) {
   });
 }
 
+export function useLiveSessions(initialSessions: SessionListItem[]) {
+  return useLiveResource<SessionListItem[]>({
+    key: SESSIONS_RESOURCE_KEY,
+    initialData: initialSessions,
+    extract: extractSessions,
+    shouldPoll: (items) =>
+      items.some(
+        (s) =>
+          s.status === "created" ||
+          s.status === "in_progress" ||
+          s.feedbackStatus === "processing",
+      ),
+  });
+}
+
 export function revalidateResumes() {
   return revalidateLiveResource(RESUMES_RESOURCE_KEY, extractResumes, {
     force: true,
@@ -60,6 +89,12 @@ export function revalidateResumes() {
 
 export function revalidateJobs() {
   return revalidateLiveResource(JOBS_RESOURCE_KEY, extractJobs, {
+    force: true,
+  });
+}
+
+export function revalidateSessions() {
+  return revalidateLiveResource(SESSIONS_RESOURCE_KEY, extractSessions, {
     force: true,
   });
 }
