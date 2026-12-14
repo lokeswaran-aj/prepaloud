@@ -35,13 +35,25 @@ variable "artifact_registry_url" {
 }
 
 variable "runtime_service_account_email" {
-  description = "Cloud Run runtime service account email that Cloud Build may act as."
+  description = "Cloud Run web runtime service account email that Cloud Build may act as."
   type        = string
+}
+
+variable "agent_runtime_service_account_email" {
+  description = "Optional Cloud Run voice agent runtime service account email that Cloud Build may act as."
+  type        = string
+  default     = ""
 }
 
 variable "web_service_name" {
   description = "Cloud Run web service name."
   type        = string
+}
+
+variable "agent_service_name" {
+  description = "Optional Cloud Run voice agent service name to build and deploy alongside web."
+  type        = string
+  default     = ""
 }
 
 variable "migrate_job_name" {
@@ -106,9 +118,16 @@ resource "google_project_iam_member" "cloudbuild_run_developer" {
   member  = "serviceAccount:${google_service_account.cloudbuild.email}"
 }
 
-# Allow Cloud Run deployments to attach ONLY the dedicated PrepAloud runtime SA
+# Allow Cloud Run deployments to attach ONLY the dedicated PrepAloud runtime SAs
 resource "google_service_account_iam_member" "cloudbuild_act_as_web" {
   service_account_id = "projects/${var.project_id}/serviceAccounts/${var.runtime_service_account_email}"
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${google_service_account.cloudbuild.email}"
+}
+
+resource "google_service_account_iam_member" "cloudbuild_act_as_agent" {
+  count              = var.agent_runtime_service_account_email != "" ? 1 : 0
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${var.agent_runtime_service_account_email}"
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.cloudbuild.email}"
 }
@@ -282,6 +301,7 @@ resource "google_cloudbuild_trigger" "deploy" {
     _REGION                = var.region
     _AR_REPO               = var.artifact_registry_url
     _SERVICE               = var.web_service_name
+    _AGENT_SERVICE         = var.agent_service_name
     _MIGRATE_JOB           = var.migrate_job_name
     _APP_URL               = var.app_url
     _POSTHOG_PROJECT_TOKEN = var.posthog_project_token
@@ -338,6 +358,28 @@ resource "google_cloudbuild_trigger" "deploy" {
     }
 
     step {
+      id         = "agent-prechecks"
+      name       = "ghcr.io/astral-sh/uv:python3.13-bookworm-slim"
+      wait_for   = ["clone"]
+      entrypoint = "sh"
+      args = [
+        "-ceu",
+        <<-EOT
+          if [ -z "$_AGENT_SERVICE" ]; then
+            echo "Agent deploy disabled; skipping agent prechecks."
+            exit 0
+          fi
+          cd agent
+          uv sync --frozen --dev
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy
+          uv run pytest
+        EOT
+      ]
+    }
+
+    step {
       id         = "build-and-push-web"
       name       = "gcr.io/cloud-builders/docker"
       wait_for   = ["prechecks"]
@@ -357,6 +399,31 @@ resource "google_cloudbuild_trigger" "deploy" {
             .
           docker push "$_AR_REPO/web:$_COMMIT_SHA"
           docker push "$_AR_REPO/web:latest"
+        EOT
+      ]
+    }
+
+    step {
+      id         = "build-and-push-agent"
+      name       = "gcr.io/cloud-builders/docker"
+      wait_for   = ["agent-prechecks"]
+      entrypoint = "sh"
+      env        = ["DOCKER_BUILDKIT=1"]
+      args = [
+        "-ceu",
+        <<-EOT
+          if [ -z "$_AGENT_SERVICE" ]; then
+            echo "Agent deploy disabled; skipping agent image build."
+            exit 0
+          fi
+          docker build \
+            --file agent/Dockerfile \
+            --target runner \
+            --tag "$_AR_REPO/agent:$_COMMIT_SHA" \
+            --tag "$_AR_REPO/agent:latest" \
+            agent
+          docker push "$_AR_REPO/agent:$_COMMIT_SHA"
+          docker push "$_AR_REPO/agent:latest"
         EOT
       ]
     }
@@ -462,6 +529,25 @@ resource "google_cloudbuild_trigger" "deploy" {
           gcloud run services update "$_SERVICE" \
             --region="$_REGION" \
             --image="$_AR_REPO/web:$_COMMIT_SHA"
+        EOT
+      ]
+    }
+
+    step {
+      id         = "deploy-agent"
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+      wait_for   = ["build-and-push-agent", "deploy-web"]
+      entrypoint = "bash"
+      args = [
+        "-ceu",
+        <<-EOT
+          if [ -z "$_AGENT_SERVICE" ]; then
+            echo "Agent deploy disabled; skipping Cloud Run agent update."
+            exit 0
+          fi
+          gcloud run services update "$_AGENT_SERVICE" \
+            --region="$_REGION" \
+            --image="$_AR_REPO/agent:$_COMMIT_SHA"
         EOT
       ]
     }

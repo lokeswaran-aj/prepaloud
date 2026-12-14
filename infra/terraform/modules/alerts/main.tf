@@ -24,6 +24,12 @@ variable "web_service_name" {
   type        = string
 }
 
+variable "agent_service_name" {
+  description = "Optional Cloud Run voice agent service name to monitor for ERROR logs."
+  type        = string
+  default     = ""
+}
+
 locals {
   enabled = var.alert_email != ""
 }
@@ -141,6 +147,52 @@ resource "google_monitoring_alert_policy" "cloudrun_errors" {
   }
 }
 
+# Alerts whenever the Cloud Run voice agent emits an ERROR log
+resource "google_monitoring_alert_policy" "agent_errors" {
+  count        = local.enabled && var.agent_service_name != "" ? 1 : 0
+  project      = var.project_id
+  display_name = "PrepAloud Voice Agent Cloud Run errors (${var.environment})"
+  combiner     = "OR"
+  severity     = "ERROR"
+
+  notification_channels = [google_monitoring_notification_channel.email[0].id]
+
+  conditions {
+    display_name = "Voice agent Cloud Run service logged an ERROR"
+
+    condition_matched_log {
+      filter = join("\n", [
+        "resource.type=\"cloud_run_revision\"",
+        "resource.labels.service_name=\"${var.agent_service_name}\"",
+        "severity=\"ERROR\"",
+      ])
+
+      label_extractors = {
+        revision = "EXTRACT(resource.labels.revision_name)"
+      }
+    }
+  }
+
+  alert_strategy {
+    auto_close = "1800s"
+
+    notification_rate_limit {
+      period = "300s"
+    }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    subject   = "[PrepAloud ${var.environment}] Cloud Run ERROR on ${var.agent_service_name}"
+    content   = <<-EOT
+      The **${var.agent_service_name}** Cloud Run voice agent logged an `ERROR` entry.
+
+      - **Revision**: `$${log.extracted_label.revision}`
+      - **Logs Explorer**: https://console.cloud.google.com/run/detail/${var.region}/${var.agent_service_name}/logs?project=${var.project_id}
+    EOT
+  }
+}
+
 output "notification_channel_id" {
   description = "Cloud Monitoring email notification channel ID."
   value       = local.enabled ? google_monitoring_notification_channel.email[0].id : null
@@ -152,4 +204,8 @@ output "cloudbuild_failure_policy_id" {
 
 output "cloudrun_errors_policy_id" {
   value = local.enabled ? google_monitoring_alert_policy.cloudrun_errors[0].id : null
+}
+
+output "agent_errors_policy_id" {
+  value = length(google_monitoring_alert_policy.agent_errors) > 0 ? google_monitoring_alert_policy.agent_errors[0].id : null
 }

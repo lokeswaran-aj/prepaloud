@@ -6,10 +6,12 @@ Modular Terraform configuration for deploying PrepAloud to Google Cloud Platform
 
 | Module | GCP / Cloudflare Resource | Purpose |
 | :--- | :--- | :--- |
-| `artifact_registry` | Artifact Registry (Docker) | Stores `web` & `migrator` (and future `agent`) images, keeps last 10 versions |
+| `artifact_registry` | Artifact Registry (Docker) | Stores `web`, `migrator`, and `agent` images, keeps last 10 versions |
 | `database` | Cloud SQL PostgreSQL 17 + Secret Manager | Managed Postgres + auto-generated `DATABASE_URL` stored in Secret Manager (mounted over Cloud Run's built-in `/cloudsql` Unix socket — no VPC Connector cost) |
-| `storage` | Private Cloud Storage bucket | Ready for future interview audio recordings & resumes (public access blocked) |
-| `web` | Cloud Run v2 Service + `db-migrate` Job + IAM | Serves Next.js (`web/Dockerfile`), scales to zero when idle, plus a Cloud Run Job for Drizzle SQL migrations |
+| `storage` | Private Cloud Storage bucket | Stores uploaded resumes and future interview audio recordings (public access blocked) |
+| `livekit` | Compute Engine VM + Static IP + Firewall + Secret Manager + Cloudflare DNS | Self-hosted open-source LiveKit SFU + Caddy Layer4 automatic TLS & TURN/TLS on `livekit.prepaloud.com` / `turn.prepaloud.com` (100% on GCP credits, zero LiveKit Cloud dependency) |
+| `web` | Cloud Run v2 Service + `db-migrate` Job + IAM | Serves Next.js (`web/Dockerfile`), scales to zero when idle, runs Drizzle migrations, and dispatches voice rooms |
+| `agent` | Private Cloud Run v2 Service (`cpu_idle = false`, `min = 1`) | Runs the Python LiveKit Gemini voice interviewer (`agent/Dockerfile`), auto-deployed via Cloud Build |
 | `domain` | Cloud Run Domain Mapping + Cloudflare v5 DNS | Maps `prepaloud.com` and `www.prepaloud.com` to Cloud Run with Google-managed TLS |
 
 ---
@@ -128,3 +130,60 @@ curl "$(terraform output -raw web_service_url)/api/health"
 4. **(Optional) Enable Cloudflare Proxy (Orange Cloud):**
    - In Cloudflare → **SSL/TLS**, set encryption mode to **Full (strict)**.
    - Set `cloudflare_proxied = true` in `terraform.tfvars` and run `terraform apply`.
+
+---
+
+## Step 4: Deploy Self-Hosted LiveKit SFU & Voice Agent (100% on GCP)
+
+Everything runs inside your GCP project (zero LiveKit Cloud account required):
+
+- **LiveKit SFU (`module.livekit`)**: Compute Engine VM (`e2-standard-2`) with static IP, firewall (`80/tcp`, `443/tcp`, `7881/tcp`, `3478/udp`, `50000-60000/udp`), auto-generated Secret Manager keys, and Caddy Layer4 automatic Let's Encrypt TLS + TURN/TLS on `livekit.prepaloud.com` and `turn.prepaloud.com` (unproxied Cloudflare `A` records).
+- **Voice Agent (`module.agent`)**: Private Cloud Run v2 service (`min_instance_count = 1`, `cpu_idle = false`, `2 vCPU / 4Gi`) running `agent/Dockerfile` with pre-baked Silero VAD and `turn-detector-v1-mini` weights.
+
+1. **Build and push the initial `linux/amd64` voice agent image to Artifact Registry:**
+
+   ```bash
+   REGION="us-central1"
+   PROJECT_ID="<YOUR_GCP_PROJECT_ID>"
+   REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/prepaloud"
+
+   docker buildx build --platform linux/amd64 \
+     -f agent/Dockerfile --target runner \
+     -t "${REPO}/agent:latest" --push agent
+   ```
+
+2. **Provision the LiveKit SFU VM + DNS + web LiveKit secrets first** (so Caddy acquires TLS certificates for `livekit.prepaloud.com` and `turn.prepaloud.com`):
+
+   In `infra/terraform/environments/prod/terraform.tfvars`:
+
+   ```hcl
+   enable_livekit = true
+   ```
+
+   ```bash
+   cd infra/terraform/environments/prod
+   export CLOUDFLARE_API_TOKEN="<YOUR_CLOUDFLARE_API_TOKEN>"
+   terraform apply
+   ```
+
+   Wait ~60–90 seconds for the VM startup script and Caddy ACME certificate issuance, then verify TLS is live:
+
+   ```bash
+   curl -i https://livekit.prepaloud.com
+   # Expect HTTP/1.1 200 OK ("OK")
+   ```
+
+3. **Enable the Cloud Run voice agent & automated Cloud Build rollouts:**
+
+   In `infra/terraform/environments/prod/terraform.tfvars`:
+
+   ```hcl
+   enable_agent = true
+   agent_image  = "us-central1-docker.pkg.dev/<YOUR_GCP_PROJECT_ID>/prepaloud/agent:latest"
+   ```
+
+   ```bash
+   terraform apply
+   ```
+
+   Once applied, `prepaloud-agent-prod` connects to `wss://livekit.prepaloud.com` and registers `prepaloud-interviewer`. Subsequent merges to `main` automatically build and deploy both `web` and `agent` via `prepaloud-deploy-prod`.

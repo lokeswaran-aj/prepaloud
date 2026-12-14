@@ -150,3 +150,69 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "enable_livekit" {
+  description = "Provision self-hosted open-source LiveKit SFU on GCP Compute Engine (with static IP, firewall, Secret Manager keys, and Cloudflare DNS)."
+  type        = bool
+  default     = false
+}
+
+variable "livekit_machine_type" {
+  description = "GCE machine type for the self-hosted LiveKit SFU VM."
+  type        = string
+  default     = "e2-standard-2"
+}
+
+variable "livekit_zone" {
+  description = "Optional GCE zone for the LiveKit VM (defaults to <region>-a)."
+  type        = string
+  default     = ""
+}
+
+variable "livekit_agent_name" {
+  description = "LiveKit explicit agent dispatch name shared between web and the voice agent."
+  type        = string
+  default     = "prepaloud-interviewer"
+}
+
+variable "enable_agent" {
+  description = "Provision the Python voice agent worker on GCP Cloud Run (requires enable_livekit = true and agent_image set)."
+  type        = bool
+  default     = false
+}
+
+variable "agent_image" {
+  description = "Container image URI for the Python voice agent built from agent/Dockerfile."
+  type        = string
+  default     = ""
+}
+
+variable "agent_min_instance_count" {
+  description = "Minimum warm Cloud Run voice agent instances (keep >= 1 so a worker stays registered with LiveKit)."
+  type        = number
+  default     = 1
+}
+
+variable "agent_max_instance_count" {
+  description = "Maximum Cloud Run voice agent instances."
+  type        = number
+  default     = 5
+}
+
+variable "agent_cpu" {
+  description = "vCPU limit per Cloud Run voice agent instance."
+  type        = string
+  default     = "2"
+}
+
+variable "agent_memory" {
+  description = "Memory limit per Cloud Run voice agent instance."
+  type        = string
+  default     = "4Gi"
+}
+
+variable "agent_num_idle_processes" {
+  description = "Prewarmed idle worker processes per Cloud Run voice agent container."
+  type        = number
+  default     = 1
+}
