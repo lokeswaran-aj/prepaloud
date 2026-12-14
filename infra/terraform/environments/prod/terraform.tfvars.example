@@ -38,3 +38,12 @@ enable_google_auth = false
 
 # Optional: GCP Cloud Monitoring email alerts (Cloud Build failures/timeouts + Cloud Run ERROR logs)
 # alert_email = "you@example.com"
+
+# Step 4 (Self-hosted LiveKit SFU on GCE + Python Voice Agent on Cloud Run — 100% on GCP):
+# 1. Push the initial agent image to Artifact Registry (see infra/README.md Step 4).
+# 2. Set enable_livekit = true (creates static IP, VM, Secret Manager keys, and unproxied DNS records for livekit.* & turn.*).
+# 3. Set enable_agent = true and agent_image = "us-central1-docker.pkg.dev/your-gcp-project-id/prepaloud/agent:latest".
+enable_livekit       = false
+livekit_machine_type = "e2-standard-2"
+enable_agent         = false
+# agent_image        = "us-central1-docker.pkg.dev/your-gcp-project-id/prepaloud/agent:latest"

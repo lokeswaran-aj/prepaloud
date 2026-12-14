@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Idempotent GCE startup script for PrepAloud self-hosted LiveKit SFU + Caddy Layer4 TLS/TURN.
+# Secrets are fetched directly from GCP Secret Manager at boot using the VM's service account.
+
+export DEBIAN_FRONTEND=noninteractive
+
+if ! command -v docker >/dev/null 2>&1; then
+  apt-get update -y
+  apt-get install -y ca-certificates curl gnupg
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+  chmod a+r /etc/apt/keyrings/docker.gpg
+  . /etc/os-release
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $${VERSION_CODENAME} stable" \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update -y
+  apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  systemctl enable --now docker
+fi
+
+fetch_secret() {
+  local secret_id="$1"
+  local token
+  token="$(curl -fsS -H 'Metadata-Flavor: Google' \
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')"
+
+  curl -fsS -H "Authorization: Bearer $${token}" \
+    "https://secretmanager.googleapis.com/v1/projects/${project_id}/secrets/$${secret_id}/versions/latest:access" \
+    | python3 -c 'import base64, json, sys; print(base64.b64decode(json.load(sys.stdin)["payload"]["data"]).decode("utf-8").strip())'
+}
+
+LIVEKIT_API_KEY="$(fetch_secret "${api_key_secret_id}")"
+LIVEKIT_API_SECRET="$(fetch_secret "${api_secret_secret_id}")"
+
+install -d -m 0750 /opt/livekit /opt/livekit/caddy_data
+
+cat > /opt/livekit/livekit.yaml <<EOF
+port: 7880
+bind_addresses:
+  - ""
+log_level: info
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: true
+  enable_loopback_candidate: false
+turn:
+  enabled: true
+  domain: ${turn_domain}
+  tls_port: 5349
+  udp_port: 3478
+  external_tls: true
+keys:
+  $${LIVEKIT_API_KEY}: $${LIVEKIT_API_SECRET}
+EOF
+chmod 0600 /opt/livekit/livekit.yaml
+
+cat > /opt/livekit/caddy.yaml <<'EOF'
+logging:
+  logs:
+    default:
+      level: INFO
+storage:
+  module: file_system
+  root: /data
+apps:
+  tls:
+    certificates:
+      automate:
+        - ${livekit_domain}
+        - ${turn_domain}
+  layer4:
+    servers:
+      main:
+        listen:
+          - ":443"
+        routes:
+          - match:
+              - tls:
+                  sni:
+                    - "${turn_domain}"
+            handle:
+              - handler: tls
+              - handler: proxy
+                upstreams:
+                  - dial:
+                      - "localhost:5349"
+          - match:
+              - tls:
+                  sni:
+                    - "${livekit_domain}"
+            handle:
+              - handler: tls
+                connection_policies:
+                  - alpn:
+                      - "http/1.1"
+              - handler: proxy
+                upstreams:
+                  - dial:
+                      - "localhost:7880"
+EOF
+chmod 0644 /opt/livekit/caddy.yaml
+
+cat > /opt/livekit/docker-compose.yaml <<'EOF'
+services:
+  caddy:
+    image: ${caddy_image}
+    command: run --config /etc/caddy.yaml --adapter yaml
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./caddy.yaml:/etc/caddy.yaml:ro
+      - ./caddy_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  livekit:
+    image: ${livekit_image}
+    command: --config /etc/livekit.yaml
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+EOF
+chmod 0644 /opt/livekit/docker-compose.yaml
+
+cat > /etc/systemd/system/livekit-docker.service <<'EOF'
+[Unit]
+Description=PrepAloud LiveKit SFU & Caddy Layer4
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/livekit
+ExecStart=/usr/bin/docker compose up -d --remove-orphans
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable livekit-docker.service
+systemctl restart livekit-docker.service

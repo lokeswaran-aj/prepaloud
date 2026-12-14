@@ -113,6 +113,48 @@ variable "firecrawl_api_key" {
   default     = ""
 }
 
+variable "enable_livekit" {
+  description = "Mount self-hosted LiveKit credentials into the web Cloud Run service."
+  type        = bool
+  default     = false
+}
+
+variable "livekit_url" {
+  description = "Public LiveKit WebSocket URL (e.g. wss://livekit.prepaloud.com)."
+  type        = string
+  default     = ""
+}
+
+variable "livekit_api_key_secret_id" {
+  description = "Secret Manager secret_id for LIVEKIT_API_KEY."
+  type        = string
+  default     = ""
+}
+
+variable "livekit_api_key_secret_name" {
+  description = "Full Secret Manager resource ID for LIVEKIT_API_KEY IAM binding."
+  type        = string
+  default     = ""
+}
+
+variable "livekit_api_secret_secret_id" {
+  description = "Secret Manager secret_id for LIVEKIT_API_SECRET."
+  type        = string
+  default     = ""
+}
+
+variable "livekit_api_secret_secret_name" {
+  description = "Full Secret Manager resource ID for LIVEKIT_API_SECRET IAM binding."
+  type        = string
+  default     = ""
+}
+
+variable "livekit_agent_name" {
+  description = "LiveKit explicit agent dispatch name."
+  type        = string
+  default     = "prepaloud-interviewer"
+}
+
 # Dedicated least-privilege Service Account for the web app & migration job
 resource "google_service_account" "web" {
   project      = var.project_id
@@ -257,6 +299,49 @@ resource "google_secret_manager_secret_iam_member" "firecrawl_api_key_access" {
   member    = "serviceAccount:${google_service_account.web.email}"
 }
 
+# Shared internal secret authenticating Python voice agent callbacks to Next.js (/api/internal/sessions/*)
+resource "random_password" "agent_internal_secret" {
+  length  = 48
+  special = false
+}
+
+resource "google_secret_manager_secret" "agent_internal_secret" {
+  project   = var.project_id
+  secret_id = "prepaloud-agent-internal-secret-${var.environment}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "agent_internal_secret" {
+  secret      = google_secret_manager_secret.agent_internal_secret.id
+  secret_data = random_password.agent_internal_secret.result
+}
+
+resource "google_secret_manager_secret_iam_member" "agent_internal_secret_access" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.agent_internal_secret.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "livekit_api_key_access" {
+  count     = var.enable_livekit ? 1 : 0
+  project   = var.project_id
+  secret_id = var.livekit_api_key_secret_name
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "livekit_api_secret_access" {
+  count     = var.enable_livekit ? 1 : 0
+  project   = var.project_id
+  secret_id = var.livekit_api_secret_secret_name
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.web.email}"
+}
+
 locals {
   mount_google_auth_secrets = var.enable_google_auth || (var.google_client_id != "" && var.google_client_secret != "")
 }
@@ -293,9 +378,11 @@ resource "google_cloud_run_v2_service" "web" {
       resources {
         limits = {
           cpu    = "1"
-          memory = "512Mi"
+          memory = "1Gi"
         }
-        cpu_idle          = true
+        # Keep CPU unthrottled while instances are alive so Next.js after() background tasks
+        # (resume/job parsing and post-interview Gemini grading) finish reliably after 202 responses.
+        cpu_idle          = false
         startup_cpu_boost = true
       }
 
@@ -366,6 +453,58 @@ resource "google_cloud_run_v2_service" "web" {
           secret_key_ref {
             secret  = google_secret_manager_secret.firecrawl_api_key.secret_id
             version = "latest"
+          }
+        }
+      }
+
+      env {
+        name = "AGENT_INTERNAL_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.agent_internal_secret.secret_id
+            version = "latest"
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.enable_livekit ? [1] : []
+        content {
+          name  = "LIVEKIT_URL"
+          value = var.livekit_url
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.enable_livekit ? [1] : []
+        content {
+          name  = "LIVEKIT_AGENT_NAME"
+          value = var.livekit_agent_name
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.enable_livekit ? [1] : []
+        content {
+          name = "LIVEKIT_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = var.livekit_api_key_secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.enable_livekit ? [1] : []
+        content {
+          name = "LIVEKIT_API_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.livekit_api_secret_secret_id
+              version = "latest"
+            }
           }
         }
       }
@@ -444,11 +583,15 @@ resource "google_cloud_run_v2_service" "web" {
     google_secret_manager_secret_iam_member.google_client_secret_access,
     google_secret_manager_secret_iam_member.gemini_api_key_access,
     google_secret_manager_secret_iam_member.firecrawl_api_key_access,
+    google_secret_manager_secret_iam_member.agent_internal_secret_access,
+    google_secret_manager_secret_iam_member.livekit_api_key_access,
+    google_secret_manager_secret_iam_member.livekit_api_secret_access,
     google_secret_manager_secret_version.better_auth_secret,
     google_secret_manager_secret_version.google_client_id,
     google_secret_manager_secret_version.google_client_secret,
     google_secret_manager_secret_version.gemini_api_key,
     google_secret_manager_secret_version.firecrawl_api_key,
+    google_secret_manager_secret_version.agent_internal_secret,
   ]
 }
 
@@ -558,7 +701,22 @@ output "gemini_api_key_secret_id" {
   value       = google_secret_manager_secret.gemini_api_key.secret_id
 }
 
+output "gemini_api_key_secret_name" {
+  description = "Full Secret Manager resource ID holding GEMINI_API_KEY."
+  value       = google_secret_manager_secret.gemini_api_key.id
+}
+
 output "firecrawl_api_key_secret_id" {
   description = "Secret Manager secret_id holding FIRECRAWL_API_KEY."
   value       = google_secret_manager_secret.firecrawl_api_key.secret_id
+}
+
+output "agent_internal_secret_id" {
+  description = "Secret Manager secret_id holding AGENT_INTERNAL_SECRET."
+  value       = google_secret_manager_secret.agent_internal_secret.secret_id
+}
+
+output "agent_internal_secret_name" {
+  description = "Full Secret Manager resource ID holding AGENT_INTERNAL_SECRET."
+  value       = google_secret_manager_secret.agent_internal_secret.id
 }

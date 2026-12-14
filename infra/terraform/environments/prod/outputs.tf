@@ -95,3 +95,38 @@ output "cloudbuild_failure_alert_policy_id" {
 output "cloudrun_errors_alert_policy_id" {
   value = module.alerts.cloudrun_errors_policy_id
 }
+
+output "agent_errors_alert_policy_id" {
+  value = module.alerts.agent_errors_policy_id
+}
+
+output "agent_internal_secret_id" {
+  value = module.web.agent_internal_secret_id
+}
+
+output "livekit_url" {
+  description = "Public WebSocket URL for the self-hosted LiveKit SFU on GCP."
+  value       = length(module.livekit) > 0 ? module.livekit[0].livekit_url : null
+}
+
+output "livekit_static_ip" {
+  description = "Static external IPv4 address of the self-hosted LiveKit VM."
+  value       = length(module.livekit) > 0 ? module.livekit[0].static_ip : null
+}
+
+output "livekit_instance_name" {
+  value = length(module.livekit) > 0 ? module.livekit[0].instance_name : null
+}
+
+output "livekit_api_key_secret_id" {
+  value = length(module.livekit) > 0 ? module.livekit[0].api_key_secret_id : null
+}
+
+output "livekit_api_secret_secret_id" {
+  value = length(module.livekit) > 0 ? module.livekit[0].api_secret_secret_id : null
+}
+
+output "agent_service_name" {
+  description = "Cloud Run service name for the Python voice agent worker."
+  value       = length(module.agent) > 0 ? module.agent[0].service_name : null
+}
