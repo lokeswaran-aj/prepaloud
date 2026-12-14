@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from google.genai import types
 from livekit import agents
@@ -18,6 +19,7 @@ from livekit.agents import (
     tokenize,
     tts,
 )
+from livekit.agents.worker import ServerEnvOption
 from livekit.plugins import google, silero
 
 from prepaloud_agent.backend import (
@@ -25,7 +27,7 @@ from prepaloud_agent.backend import (
     SessionContext,
     parse_session_id_from_metadata,
 )
-from prepaloud_agent.config import AgentConfig, load_agent_env
+from prepaloud_agent.config import DEFAULT_AGENT_NAME, AgentConfig, load_agent_env
 from prepaloud_agent.metrics import LatencyTracker
 from prepaloud_agent.persona import SAMPLE_CUSTOM_VOCABULARY, RecruiterAgent
 from prepaloud_agent.stt import create_gemini_stt
@@ -132,7 +134,22 @@ def build_session(
     )
 
 
-server = AgentServer()
+def _build_agent_server() -> AgentServer:
+    raw_port = os.getenv("PORT", "").strip()
+    port: int | ServerEnvOption[int] = (
+        int(raw_port) if raw_port else ServerEnvOption(dev_default=0, prod_default=8081)
+    )
+    raw_idle = os.getenv("AGENT_NUM_IDLE_PROCESSES", "").strip()
+    prod_idle = max(0, int(raw_idle)) if raw_idle else 1
+    return AgentServer(
+        port=port,
+        num_idle_processes=ServerEnvOption(dev_default=0, prod_default=prod_idle),
+        initialize_process_timeout=30.0,
+    )
+
+
+server = _build_agent_server()
+_agent_name = os.getenv("LIVEKIT_AGENT_NAME", DEFAULT_AGENT_NAME).strip() or DEFAULT_AGENT_NAME
 
 
 def prewarm(proc: agents.JobProcess) -> None:
@@ -146,7 +163,7 @@ def prewarm(proc: agents.JobProcess) -> None:
 server.setup_fnc = prewarm
 
 
-@server.rtc_session(agent_name="prepaloud-interviewer")
+@server.rtc_session(agent_name=_agent_name)
 async def entrypoint(ctx: agents.JobContext) -> None:
     config = AgentConfig.from_env()
     session_id = parse_session_id_from_metadata(ctx.job.metadata)

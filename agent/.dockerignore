@@ -1,0 +1,23 @@
+# Tests & local caches
+tests/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+
+# Secrets & local env
+.env
+.env.*
+
+# Editor / OS / VCS
+.git
+.DS_Store
+README.md
+package.json
