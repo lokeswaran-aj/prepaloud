@@ -94,12 +94,51 @@ export function formatFeedbackStatus(status: InterviewFeedbackStatus): string {
     case "pending":
       return "Report pending";
     case "processing":
-      return "Analyzing";
+      return "Analyzing responses…";
     case "ready":
       return "Report ready";
     case "failed":
       return "Report unavailable";
   }
+}
+
+export function formatHireSignal(signal: string | null): string | null {
+  if (!signal) return null;
+  switch (signal) {
+    case "strong_yes":
+      return "Strong yes";
+    case "yes":
+      return "Yes";
+    case "lean_yes":
+      return "Lean yes";
+    case "lean_no":
+      return "Lean no";
+    case "no":
+      return "No";
+    default:
+      return signal.replaceAll("_", " ");
+  }
+}
+
+export function hireSignalBadgeClasses(signal: string | null): string {
+  switch (signal) {
+    case "strong_yes":
+    case "yes":
+      return "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300";
+    case "lean_yes":
+      return "bg-amber-500/15 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300";
+    case "lean_no":
+    case "no":
+      return "bg-rose-500/12 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300";
+    default:
+      return "border border-rule bg-canvas text-ink-muted";
+  }
+}
+
+export function topicScoreBarColorClass(score: number): string {
+  if (score >= 7.5) return "bg-emerald-600 dark:bg-emerald-400";
+  if (score >= 5) return "bg-amber-500 dark:bg-amber-400";
+  return "bg-rose-600 dark:bg-rose-400";
 }
 
 export function formatEndedReason(reason: string | null): string | null {

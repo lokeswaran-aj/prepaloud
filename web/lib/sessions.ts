@@ -17,6 +17,10 @@ import type {
 
 export function serializeSessionListItem(
   row: InterviewSessionRow,
+  reportSummary?: {
+    overallScore: number | null;
+    hireSignal: string | null;
+  } | null,
 ): SessionListItem {
   return {
     id: row.id,
@@ -33,6 +37,8 @@ export function serializeSessionListItem(
     endedReason: row.endedReason,
     agenda: row.agenda,
     transcriptTurnCount: row.transcriptTurnCount,
+    overallScore: reportSummary?.overallScore ?? null,
+    hireSignal: reportSummary?.hireSignal ?? null,
     startedAt: row.startedAt ? row.startedAt.toISOString() : null,
     endedAt: row.endedAt ? row.endedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
@@ -75,7 +81,7 @@ export function serializeSessionDetail(
   report: InterviewReportRow | null = null,
 ): SessionDetailItem {
   return {
-    ...serializeSessionListItem(row),
+    ...serializeSessionListItem(row, report),
     transcript: turns.map(serializeTranscriptTurn),
     recordingStorageKey: row.recordingStorageKey ?? null,
     report: report ? serializeReport(report) : null,
@@ -86,12 +92,25 @@ export async function listUserSessions(
   userId: string,
 ): Promise<SessionListItem[]> {
   const rows = await getDb()
-    .select()
+    .select({
+      session: interviewSessions,
+      overallScore: interviewReports.overallScore,
+      hireSignal: interviewReports.hireSignal,
+    })
     .from(interviewSessions)
+    .leftJoin(
+      interviewReports,
+      eq(interviewReports.sessionId, interviewSessions.id),
+    )
     .where(eq(interviewSessions.userId, userId))
     .orderBy(desc(interviewSessions.createdAt));
 
-  return rows.map(serializeSessionListItem);
+  return rows.map((entry) =>
+    serializeSessionListItem(entry.session, {
+      overallScore: entry.overallScore,
+      hireSignal: entry.hireSignal,
+    }),
+  );
 }
 
 export async function getUserSession(

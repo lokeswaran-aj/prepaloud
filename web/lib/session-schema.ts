@@ -66,6 +66,15 @@ export const sessionUsageMetricsSchema = z.object({
 
 export type SessionUsageMetrics = z.infer<typeof sessionUsageMetricsSchema>;
 
+export const HIRE_SIGNALS = [
+  "strong_yes",
+  "yes",
+  "lean_yes",
+  "lean_no",
+  "no",
+] as const;
+export type HireSignal = (typeof HIRE_SIGNALS)[number];
+
 export const topicScoreSchema = z.object({
   topicId: z.string().min(1),
   title: z.string().min(1),
@@ -84,6 +93,18 @@ export const coachingMomentSchema = z.object({
 });
 
 export type CoachingMoment = z.infer<typeof coachingMomentSchema>;
+
+export const generatedReportSchema = z.object({
+  overallScore: z.number().int().min(0).max(100),
+  hireSignal: z.enum(HIRE_SIGNALS),
+  summary: z.string().trim().min(1),
+  topicScores: z.array(topicScoreSchema).default([]),
+  strengths: z.array(z.string().trim().min(1)).default([]),
+  gaps: z.array(z.string().trim().min(1)).default([]),
+  coachingMoments: z.array(coachingMomentSchema).default([]),
+});
+
+export type GeneratedInterviewReport = z.infer<typeof generatedReportSchema>;
 
 export interface InterviewReportItem {
   overallScore: number | null;
@@ -140,6 +161,8 @@ export interface SessionListItem {
   endedReason: string | null;
   agenda: InterviewAgenda;
   transcriptTurnCount: number;
+  overallScore: number | null;
+  hireSignal: string | null;
   startedAt: string | null;
   endedAt: string | null;
   createdAt: string;

@@ -75,6 +75,17 @@ export function OverviewRecentSessions({
               </div>
 
               <div className="flex shrink-0 items-center gap-4 text-xs tabular-nums text-ink-muted">
+                {item.feedbackStatus === "ready" &&
+                item.overallScore !== null ? (
+                  <span className="font-semibold text-ink">
+                    {item.overallScore}
+                    <span className="font-normal text-ink-muted">/100</span>
+                  </span>
+                ) : item.feedbackStatus === "processing" ? (
+                  <span className="font-medium text-signal-ink dark:text-signal-bright">
+                    Analyzing…
+                  </span>
+                ) : null}
                 <span>{durationText}</span>
                 <span
                   className={cn(isActive ? "font-medium text-ink" : "")}
