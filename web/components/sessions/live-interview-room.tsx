@@ -84,7 +84,15 @@ function formatAgentStatusLabel(
 }
 
 function normalizeCaptionSpacing(text: string): string {
-  return text.replace(/([.!?])([A-Z][a-z])/g, "$1 $2").trim();
+  return text
+    .replace(
+      /<(instructions?|system|thinking|thought|internal|note)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+      "",
+    )
+    .replace(/<call:[a-zA-Z0-9_.:-]+(?:\{[^}]*\})?>?\s*/gi, "")
+    .replace(/\[(?:TIME WARNING|PACE UPDATE|SYSTEM|INTERNAL)\]\s*/gi, "")
+    .replace(/([.!?])([A-Z][a-z])/g, "$1 $2")
+    .trim();
 }
 
 interface ActiveRoomStageProps {
@@ -116,7 +124,8 @@ function ActiveRoomStage({
   const appliedInitialDevicesRef = useRef(false);
   const sawAgentRef = useRef(false);
   const endingRef = useRef(false);
-  const captionsEndRef = useRef<HTMLDivElement | null>(null);
+  const captionsScrollRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
 
   const handleDeviceError = useCallback((err: Error) => {
     setDeviceError(err.message);
@@ -233,11 +242,21 @@ function ActiveRoomStage({
       .sort((a, b) => a.timestamp - b.timestamp);
   }, [localParticipant.identity, transcriptions]);
 
+  const lastCaptionText = captionEntries.at(-1)?.text ?? "";
+
+  const handleCaptionsScroll = useCallback(() => {
+    const el = captionsScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    shouldAutoScrollRef.current = distanceFromBottom <= 48;
+  }, []);
+
   useEffect(() => {
-    if (captionsOpen && captionsEndRef.current) {
-      captionsEndRef.current.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [captionEntries.length, captionsOpen]);
+    if (!captionsOpen) return;
+    const el = captionsScrollRef.current;
+    if (!el || !shouldAutoScrollRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [captionEntries.length, lastCaptionText, captionsOpen]);
 
   async function handleToggleMic() {
     if (isTogglingMic) return;
@@ -274,7 +293,7 @@ function ActiveRoomStage({
   );
 
   return (
-    <div className="flex min-h-svh flex-col bg-canvas text-ink">
+    <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
       <RoomAudioRenderer />
 
       {/* Top slim bar matching dashboard chrome */}
@@ -330,7 +349,7 @@ function ActiveRoomStage({
       />
 
       {/* Agenda progress strip matching Wizard step bar */}
-      <div className="border-b border-rule bg-canvas px-4 py-3 sm:px-6">
+      <div className="shrink-0 border-b border-rule bg-canvas px-4 py-3 sm:px-6">
         <ol
           aria-label="Interview agenda progress"
           className="mx-auto grid max-w-5xl gap-2"
@@ -378,13 +397,13 @@ function ActiveRoomStage({
       </div>
 
       {/* Main stage + optional live captions pane */}
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 sm:p-6 lg:flex-row lg:items-stretch">
+      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-hidden p-4 sm:p-6 lg:flex-row lg:items-stretch">
         {/* Voice centerpiece */}
         <section
           aria-label="Interviewer stage"
-          className="relative flex flex-1 flex-col items-center justify-between overflow-hidden rounded-2xl border border-rule bg-surface px-6 py-8 sm:py-12"
+          className="relative flex min-h-0 flex-1 flex-col items-center justify-between overflow-hidden rounded-2xl border border-rule bg-surface px-6 py-5 sm:py-8"
         >
-          <div className="relative z-10 flex w-full items-center justify-between text-xs">
+          <div className="relative z-10 flex w-full shrink-0 items-center justify-between text-xs">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-ink-muted">
               <Volume2
                 className={cn(
@@ -395,11 +414,15 @@ function ActiveRoomStage({
                 )}
                 aria-hidden="true"
               />
-              <span>Alex, PrepAloud interviewer</span>
+              <span>
+                {session.jobCompany
+                  ? `Alex · ${session.jobCompany} interviewer`
+                  : "Alex, technical interviewer"}
+              </span>
             </div>
           </div>
 
-          <div className="relative z-10 my-10 flex flex-col items-center text-center">
+          <div className="relative z-10 my-auto flex flex-col items-center py-4 text-center">
             <PrepAloudAvatar
               speaking={aiSpeaking}
               tone="adaptive"
@@ -422,7 +445,7 @@ function ActiveRoomStage({
           </div>
 
           {/* Candidate self-status strip */}
-          <div className="relative z-10 flex w-full items-center justify-between border-t border-rule pt-4 text-xs">
+          <div className="relative z-10 flex w-full shrink-0 items-center justify-between border-t border-rule pt-4 text-xs">
             <div className="inline-flex items-center gap-2">
               <span
                 aria-hidden="true"
@@ -461,15 +484,19 @@ function ActiveRoomStage({
         {captionsOpen ? (
           <aside
             aria-label="Live captions"
-            className="flex h-64 flex-col overflow-hidden rounded-2xl border border-rule bg-surface lg:h-auto lg:w-[340px] lg:shrink-0"
+            className="flex h-52 shrink-0 flex-col overflow-hidden rounded-2xl border border-rule bg-surface lg:h-auto lg:min-h-0 lg:w-[360px] lg:shrink-0"
           >
-            <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between border-b border-rule px-4 py-3">
               <span className="text-xs font-semibold text-ink">
                 Live captions
               </span>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+            <div
+              ref={captionsScrollRef}
+              onScroll={handleCaptionsScroll}
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4"
+            >
               {captionEntries.length === 0 ? (
                 <p className="text-xs leading-relaxed text-ink-muted">
                   Captions appear here as you and Alex speak.
@@ -499,7 +526,6 @@ function ActiveRoomStage({
                   </div>
                 ))
               )}
-              <div ref={captionsEndRef} />
             </div>
           </aside>
         ) : null}

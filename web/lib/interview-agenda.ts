@@ -104,28 +104,44 @@ export function buildInterviewAgenda(params: {
 
   const mustHaves = cleanUnique(parsedJob?.mustHaveSkills ?? [], 8);
   const responsibilities = cleanUnique(parsedJob?.responsibilities ?? [], 6);
-  const resumeHighlights = cleanUnique(
-    [
-      ...(parsedResume?.projects.map((p) => p.name) ?? []),
-      ...(parsedResume?.experience.map((e) => `${e.role} at ${e.company}`) ?? []),
-    ],
-    4,
+  const experienceAnchors = cleanUnique(
+    (parsedResume?.experience ?? []).map((e) => {
+      const roleAtCompany = [e.role, e.company].filter(Boolean).join(" at ");
+      return roleAtCompany || null;
+    }),
+    3,
   );
+  const projectAnchors = cleanUnique(
+    (parsedResume?.projects ?? []).map((p) => p.name),
+    3,
+  );
+  // Prioritize latest work experience ahead of side projects so questions stay grounded
+  // in the candidate's current role and real production systems.
+  const resumeHighlights = cleanUnique(
+    [...experienceAnchors, ...projectAnchors],
+    5,
+  );
+  const latestRole = parsedResume?.experience?.[0] ?? null;
+  const latestCompany = latestRole?.company?.trim() || null;
 
   const roleLabel = jobCompany ? `${jobTitle} at ${jobCompany}` : jobTitle;
+  const openingQuestion = latestCompany
+    ? `Could you give me a quick overview of what you're building at ${latestCompany} and what draws you to this ${jobTitle} role?`
+    : `Could you give me a quick overview of your background and what draws you to this ${jobTitle} role?`;
 
   const introTopic: AgendaTopic = {
     id: "intro",
     title: "Intro & background",
     kind: "intro",
     durationSec: introDurationSec,
-    focusAreas: [
-      `Confirm fit and motivation for ${roleLabel}`,
-      ...(resumeHighlights.slice(0, 1).map((h) => `Quick context on ${h}`)),
-    ],
-    guidingQuestions: [
-      `Briefly walk me through your background and what draws you to this ${jobTitle} role.`,
-    ],
+    focusAreas: cleanUnique(
+      [
+        resumeHighlights[0] ? `Latest experience: ${resumeHighlights[0]}` : null,
+        `Confirm fit and motivation for ${roleLabel}`,
+      ],
+      2,
+    ),
+    guidingQuestions: [openingQuestion],
   };
 
   const coreTopics: AgendaTopic[] = coreTitles.map((title, idx) => {
@@ -137,15 +153,24 @@ export function buildInterviewAgenda(params: {
     );
     const topicSkills = mustHaves.slice(sliceStart, sliceEnd);
     const resp = responsibilities[idx];
+    const resumeAnchor =
+      resumeHighlights.length > 0
+        ? resumeHighlights[idx % resumeHighlights.length]
+        : null;
 
+    // Put the concrete resume anchor FIRST so it is never truncated by the 3-item cap.
     const focusAreas = cleanUnique(
       [
-        ...topicSkills.map((s) => `Practical depth with ${s}`),
+        resumeAnchor ? `Anchor to resume: ${resumeAnchor}` : null,
+        ...topicSkills.slice(0, 2).map((s) => `Practical depth with ${s}`),
         resp ? `Role expectation: ${resp}` : null,
-        resumeHighlights[idx] ? `Probe ownership on ${resumeHighlights[idx]}` : null,
       ],
       3,
     );
+
+    const guidingQuestion = resumeAnchor
+      ? `Ask specifically about their work on ${resumeAnchor} as it relates to ${title}, probing architecture trade-offs and measurable impact.`
+      : `Dig into a concrete example from their resume related to ${title}, probing trade-offs and measurable impact.`;
 
     return {
       id: slugifyTopicId(title, idx),
@@ -153,9 +178,7 @@ export function buildInterviewAgenda(params: {
       kind: "topic",
       durationSec,
       focusAreas,
-      guidingQuestions: [
-        `Dig into a concrete example from their resume related to ${title}, probing trade-offs and measurable impact.`,
-      ],
+      guidingQuestions: [guidingQuestion],
     };
   });
 
@@ -165,11 +188,11 @@ export function buildInterviewAgenda(params: {
     kind: "wrap_up",
     durationSec: wrapUpDurationSec,
     focusAreas: [
-      "Give the 1-minute remaining heads-up cleanly",
-      "Invite one brief question from the candidate and close warmly",
+      "Invite one brief question from the candidate about the role or team",
+      "Close warmly once their question is answered",
     ],
     guidingQuestions: [
-      `We have about a minute left — what is one quick question you have about the ${jobTitle} role or team?`,
+      `What is one quick question you have for me about the ${jobTitle} role or team?`,
     ],
   };
 
