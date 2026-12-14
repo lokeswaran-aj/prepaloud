@@ -26,7 +26,16 @@ import {
   MAX_RESUME_BYTES,
   type ResumeListItem,
 } from "@/lib/resume-schema";
-import { useLiveJobs, useLiveResumes } from "@/lib/use-dashboard-resources";
+import { saveSessionHandoff } from "@/lib/session-handoff";
+import type {
+  SessionConnectionInfo,
+  SessionDetailItem,
+} from "@/lib/session-schema";
+import {
+  revalidateSessions,
+  useLiveJobs,
+  useLiveResumes,
+} from "@/lib/use-dashboard-resources";
 
 type StepNumber = 1 | 2 | 3;
 
@@ -93,8 +102,13 @@ export function InterviewSetupWizard({
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const [isReparsingJob, setIsReparsingJob] = useState(false);
 
-  // Step 3 — Audio check
+  // Step 3 — Audio check & session launch
   const [micReady, setMicReady] = useState(false);
+  const [selectedDevices, setSelectedDevices] = useState<{
+    micDeviceId: string;
+    speakerDeviceId: string;
+  }>({ micDeviceId: "", speakerDeviceId: "" });
+  const [isStartingSession, setIsStartingSession] = useState(false);
   const [roomNotice, setRoomNotice] = useState<string | null>(null);
 
   // Reset transient modals/errors when Next.js `<Activity>` hides this route
@@ -104,6 +118,7 @@ export function InterviewSetupWizard({
       setPreviewJobId(null);
       setStepError(null);
       setRoomNotice(null);
+      setIsStartingSession(false);
     };
   }, []);
 
@@ -341,10 +356,54 @@ export function InterviewSetupWizard({
     setStep(3);
   }
 
-  function handleJoinInterview() {
-    setRoomNotice(
-      "Your setup is ready. Live 10-minute voice calls are not connected yet.",
-    );
+  async function handleJoinInterview() {
+    if (!selectedResume || !selectedJob || isStartingSession) {
+      return;
+    }
+
+    setRoomNotice(null);
+    setIsStartingSession(true);
+
+    try {
+      const response = await fetch("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          resumeId: selectedResume.id,
+          jobId: selectedJob.id,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        session?: SessionDetailItem;
+        connection?: SessionConnectionInfo;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.session || !payload.connection) {
+        setRoomNotice(
+          payload.error ??
+            "Could not start the screening room. Check that your voice service is running and try again.",
+        );
+        setIsStartingSession(false);
+        return;
+      }
+
+      saveSessionHandoff(payload.session.id, {
+        connection: payload.connection,
+        micDeviceId: selectedDevices.micDeviceId || undefined,
+        speakerDeviceId: selectedDevices.speakerDeviceId || undefined,
+      });
+
+      void revalidateSessions();
+      router.refresh();
+      router.push(`/app/sessions/${payload.session.id}/live`);
+    } catch {
+      setRoomNotice(
+        "Network error while creating your interview room. Please try again.",
+      );
+      setIsStartingSession(false);
+    }
   }
 
   const jobSummary = selectedJob
@@ -971,7 +1030,11 @@ export function InterviewSetupWizard({
             </p>
           </div>
 
-          <AudioDeviceCheck compact onReadyChange={setMicReady} />
+          <AudioDeviceCheck
+            compact
+            onReadyChange={setMicReady}
+            onDevicesChange={setSelectedDevices}
+          />
 
           {/* Clean hairline summary ledger */}
           <dl className="grid gap-3 border-t border-rule pt-4 text-xs sm:grid-cols-3">
@@ -997,8 +1060,8 @@ export function InterviewSetupWizard({
 
           {roomNotice ? (
             <p
-              role="status"
-              className="rounded-lg border border-signal/40 bg-surface px-4 py-3 text-xs leading-relaxed text-ink"
+              role="alert"
+              className="rounded-lg border border-danger-ink/35 bg-surface px-4 py-3 text-xs leading-relaxed text-danger-ink"
             >
               {roomNotice}
             </p>
@@ -1007,23 +1070,37 @@ export function InterviewSetupWizard({
           <div className="flex items-center justify-between border-t border-rule pt-5">
             <button
               type="button"
+              disabled={isStartingSession}
               onClick={() => {
                 setRoomNotice(null);
                 setStep(2);
               }}
-              className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-rule bg-surface px-4 text-xs font-medium text-ink transition-colors hover:border-ink-muted"
+              className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-rule bg-surface px-4 text-xs font-medium text-ink transition-colors hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               Back
             </button>
             <button
               type="button"
-              onClick={handleJoinInterview}
-              className="button--brand inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-semibold"
+              disabled={isStartingSession}
+              onClick={() => void handleJoinInterview()}
+              className="button--brand inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Mic className="size-3.5" aria-hidden="true" />
-              <span>
-                {micReady ? "Join screening room" : "Join interview"}
-              </span>
+              {isStartingSession ? (
+                <>
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Starting screening room…</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="size-3.5" aria-hidden="true" />
+                  <span>
+                    {micReady ? "Join screening room" : "Join interview"}
+                  </span>
+                </>
+              )}
             </button>
           </div>
         </section>
