@@ -256,6 +256,10 @@ async def test_one_minute_time_warning_wraps_up_naturally() -> None:
             user_input="We added read replicas and connection pooling to keep p95 latency low."
         )
 
+        # Simulate t=545s (55s remaining) so workflow state matches the injected 1-min note.
+        workflow.started_monotonic -= 545.0
+        workflow.current_topic_index = len(workflow.topics) - 1
+
         chat_ctx = agent.chat_ctx.copy()
         chat_ctx.add_message(
             role="system",
@@ -405,5 +409,64 @@ async def test_opening_greeting_is_concise_realistic_and_probes_resume() -> None
                 "Asks a specific technical question referencing the candidate's resume "
                 "(such as Gnani AI, Open Fiesta, Next.js dashboards, or Drizzle ORM/PostgreSQL) "
                 "without ever mentioning 'mock' or 'PrepAloud'."
+            ),
+        )
+
+
+async def test_system_design_bar_raiser_mode_asks_architecture_tradeoffs() -> None:
+    cfg = AgentConfig.from_env()
+    base = _sample_context()
+    ctx = SessionContext(
+        session_id="eval-sd-1",
+        room_name="prepaloud-eval-sd-1",
+        candidate_name=base.candidate_name,
+        job_title="Senior Full-Stack Engineer",
+        job_company="Stripe",
+        target_duration_sec=900,
+        agenda=InterviewAgenda(
+            total_duration_sec=900,
+            mode="system_design",
+            difficulty="bar_raiser",
+            topics=[
+                AgendaTopic(
+                    id="intro",
+                    title="Problem framing",
+                    kind="intro",
+                    duration_sec=60,
+                ),
+                AgendaTopic(
+                    id="topic-1-arch",
+                    title="High-level architecture & data modeling",
+                    kind="topic",
+                    duration_sec=400,
+                    focus_areas=["Concrete numbers, API choices, failure modes"],
+                ),
+                AgendaTopic(
+                    id="wrap-up", title="Wrap-up & closing", kind="wrap_up", duration_sec=90
+                ),
+            ],
+        ),
+        parsed_resume=base.parsed_resume,
+        parsed_job=base.parsed_job,
+    )
+    workflow = InterviewWorkflow(ctx)
+    agent = RecruiterAgent(instructions=build_interview_instructions(ctx), workflow=workflow)
+
+    async with build_llm(cfg) as eval_llm, AgentSession(llm=eval_llm) as session:
+        await session.start(agent)
+        result = await session.run(
+            user_input=(
+                "For a high-throughput webhook delivery service at Stripe, I would just put an "
+                "API server in front of Postgres and send HTTP POST requests directly."
+            )
+        )
+        reply = _extract_assistant_text(result.events)
+        print(f"\n[system-design bar-raiser reply] {reply}")
+        _assert_spoken_format(reply, max_sentences=3)
+        await result.expect.contains_message(role="assistant").judge(
+            eval_llm,
+            intent=(
+                "Challenges the naive synchronous design and asks ONE focused system design "
+                "follow-up about queuing, retries, failure modes, backpressure, or scale limits."
             ),
         )

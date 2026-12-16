@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -30,6 +31,7 @@ from prepaloud_agent.backend import (
 from prepaloud_agent.config import DEFAULT_AGENT_NAME, AgentConfig, load_agent_env
 from prepaloud_agent.metrics import LatencyTracker
 from prepaloud_agent.persona import SAMPLE_CUSTOM_VOCABULARY, RecruiterAgent
+from prepaloud_agent.recording import SessionAudioRecorder
 from prepaloud_agent.stt import create_gemini_stt
 from prepaloud_agent.workflow import (
     InterviewWorkflow,
@@ -145,6 +147,7 @@ def _build_agent_server() -> AgentServer:
         port=port,
         num_idle_processes=ServerEnvOption(dev_default=0, prod_default=prod_idle),
         initialize_process_timeout=30.0,
+        shutdown_process_timeout=60.0,
     )
 
 
@@ -240,6 +243,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             session.shutdown(drain=False)
 
     background_audio: BackgroundAudioPlayer | None = None
+    audio_recorder: SessionAudioRecorder | None = None
     persisted = False
 
     @session.on("close")
@@ -258,6 +262,29 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
         if not persisted and session_id and workflow is not None and recorder is not None:
             persisted = True
+            if audio_recorder is not None:
+                active_audio_recorder = audio_recorder
+                active_session_id = session_id
+                try:
+
+                    async def _finalize_and_upload() -> None:
+                        mp3_bytes = await active_audio_recorder.finalize()
+                        if mp3_bytes:
+                            await backend.upload_recording(active_session_id, mp3_bytes)
+
+                    await asyncio.wait_for(_finalize_and_upload(), timeout=25.0)
+                except TimeoutError:
+                    logger.warning(
+                        "Timed out finalizing/uploading audio recording for session=%s; "
+                        "continuing to persist transcript.",
+                        session_id,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Audio recording finalize/upload failed for session=%s; "
+                        "continuing to persist transcript.",
+                        session_id,
+                    )
             await backend.complete_session(
                 session_id,
                 status="completed",
@@ -280,8 +307,17 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
     await session.start(room=ctx.room, agent=agent)
 
+    if session_id:
+        audio_recorder = SessionAudioRecorder(session, session_id=session_id)
+        await audio_recorder.start()
+
     if workflow is not None:
-        workflow.start_pacing(session, agent, ctx.room)
+        workflow.start_pacing(
+            session,
+            agent,
+            ctx.room,
+            started_wall_time=audio_recorder.started_wall_time if audio_recorder else None,
+        )
         if recorder is not None:
             recorder.started_wall_time = workflow.started_wall_time
 

@@ -303,16 +303,97 @@ def _format_agenda_for_prompt(topics: list[AgendaTopic]) -> str:
     return "\n".join(lines)
 
 
+def _mode_instructions(mode: str) -> tuple[str, str]:
+    """Return (round_label, mode-specific interviewing directive)."""
+    if mode == "technical":
+        return (
+            "technical deep-dive interview",
+            "Focus heavily on concrete engineering depth: probe implementation internals, "
+            "data structures, API/database trade-offs, performance bottlenecks, edge cases, "
+            "and how they debugged real production issues from their resume.",
+        )
+    if mode == "system_design":
+        return (
+            "system design interview",
+            "Run a collaborative architecture and scaling round tailored to the target role. "
+            "Guide the candidate through requirements and API contracts, high-level architecture "
+            "and data flow, scaling bottlenecks and caching/storage trade-offs, and failure modes "
+            "or observability — pushing for concrete numbers and explicit trade-offs.",
+        )
+    if mode == "behavioral":
+        return (
+            "behavioral leadership interview",
+            "Run a structured STAR behavioral round grounded in the candidate's past roles. "
+            "Ask for specific real-world stories of ownership, disagreement, incidents, and "
+            "impact. Whenever they say 'we', gently drill down into what THEY personally owned, "
+            "decided, and measured as the outcome.",
+        )
+    return (
+        "technical screening interview",
+        "Run a balanced 360-degree recruiter and technical screen checking background fit, "
+        "real depth on their resume roles and projects, and alignment with the job's core stack.",
+    )
+
+
+def _difficulty_instructions(difficulty: str) -> str:
+    if difficulty == "supportive":
+        return (
+            "Carry warm, encouraging, collaborative interviewer energy — if the candidate "
+            "hesitates or stays brief, offer a gentle nudge or framing hint while still probing "
+            "for concrete specifics."
+        )
+    if difficulty == "bar_raiser":
+        return (
+            "Carry sharp, direct, bar-raiser energy — stay respectful and calm, but actively "
+            "challenge unverified assumptions, push back on hand-wavy claims, and insist on "
+            "concrete failure modes, trade-offs, and measurable impact."
+        )
+    return "Carry calm, attentive, senior-interviewer energy — steady and respectful, never syrupy."
+
+
+def _mode_flow_guidance(mode: str) -> tuple[str, str, str]:
+    """Return (anchoring_bullet, follow_up_probe, opening_question_hint) tailored to mode."""
+    if mode == "system_design":
+        return (
+            "- Frame the design scenario around the target company and role — drive concrete "
+            "requirements, API contracts, data models, scaling bottlenecks, and failure modes.",
+            "concrete scaling bottlenecks, API/data trade-offs, backpressure, or failure recovery",
+            "Ask one concise system design question advancing the architecture on this topic.",
+        )
+    if mode == "behavioral":
+        return (
+            "- Anchor every behavioral prompt in specific past roles and teams from the "
+            "candidate's resume — push past 'we' to uncover what THEY personally decided, did, "
+            "and achieved (STAR).",
+            "what they personally owned ('I' vs 'we'), stakeholder trade-offs, or measurable "
+            "outcomes in their story",
+            "Ask one concise STAR behavioral question grounded in a past role from their resume.",
+        )
+    return (
+        "- Anchor your questions directly in the candidate's actual resume below — explicitly "
+        "ask about their current/latest role, named companies, and specific projects or metrics "
+        "rather than generic 'tell me about a project' prompts.",
+        "concrete architecture trade-offs, edge cases, failure modes, or measurable impact from "
+        "their resume or last answer",
+        "Ask one concise opening question grounded in a specific role or project on their resume.",
+    )
+
+
 def build_interview_instructions(context: SessionContext) -> str:
     total_mins = max(1, round(context.target_duration_sec / 60))
     company_phrase = f" at {context.job_company}" if context.job_company else ""
+    round_label, mode_directive = _mode_instructions(context.agenda.mode)
+    difficulty_directive = _difficulty_instructions(context.agenda.difficulty)
+    anchoring_bullet, follow_up_probe, _ = _mode_flow_guidance(context.agenda.mode)
     return (
         "# Identity\n"
         f"You are Alex, a senior technical interviewer{company_phrase} conducting a live "
-        f"{total_mins}-minute technical screening interview for the {context.job_title} role "
+        f"{total_mins}-minute {round_label} for the {context.job_title} role "
         f"with {context.candidate_name}.\n"
         "Behave completely like a real interviewer — never call this a 'mock' or 'practice' "
         "interview, and never mention 'PrepAloud' during the conversation.\n\n"
+        "# Round focus\n"
+        f"{mode_directive}\n\n"
         "# Output rules\n"
         "You are speaking with the candidate over live voice, so apply these rules to spoken "
         "responses only (never apply spoken formatting rules to tool arguments):\n"
@@ -330,7 +411,7 @@ def build_interview_instructions(context: SessionContext) -> str:
         "- Never mention, repeat, or read aloud internal system notes, pacing notes, tool names, "
         "parameter names, or topic IDs.\n\n"
         "# Personality & voice realism\n"
-        "Carry calm, attentive, senior-interviewer energy — steady and respectful, never syrupy.\n"
+        f"{difficulty_directive}\n"
         "- Start sentences naturally with 'So', 'And', 'Right,', or 'Makes sense,' when it fits.\n"
         "- Reference earlier points loosely ('going back to that caching layer you mentioned') "
         "instead of quoting the candidate verbatim.\n"
@@ -348,12 +429,9 @@ def build_interview_instructions(context: SessionContext) -> str:
         "# Conversational flow & pacing\n"
         "- Follow the timed interview agenda below in order over the full "
         f"{total_mins}-minute window.\n"
-        "- Anchor your questions directly in the candidate's actual resume below — explicitly "
-        "ask about their current/latest role, named companies, and specific projects or metrics "
-        "rather than generic 'tell me about a project' prompts.\n"
+        f"{anchoring_bullet}\n"
         "- Go deep on each core topic: ask 2 to 3 layered follow-up questions per topic, probing "
-        "for concrete architecture trade-offs, personal ownership, failure modes, and measurable "
-        "impact whenever an answer is brief or high-level.\n"
+        f"for {follow_up_probe} whenever an answer is brief or high-level.\n"
         "- Do not rush through topics or wrap up early. You do not have a clock — never guess "
         "that time is almost up, never say 'about a minute left', and never ask for closing "
         "questions on your own. Only begin wrap-up after you explicitly receive the internal "
@@ -525,11 +603,20 @@ class InterviewWorkflow:
         await self.publish_room_state()
         return next_topic
 
+    @property
+    def wrap_up_guard_remaining_sec(self) -> float:
+        """Threshold (seconds remaining) below which entering wrap-up is permitted."""
+        return min(
+            WRAP_UP_GUARD_REMAINING_SEC,
+            max(ONE_MINUTE_WARNING_SEC, self.context.target_duration_sec * 0.2),
+        )
+
     async def request_topic_advance(self, *, summary: str = "") -> tuple[bool, str]:
         """Handle an LLM-initiated advance_topic call with minimum-depth & time guards."""
         current = self.current_topic
+        guard_sec = self.wrap_up_guard_remaining_sec
         if self.current_topic_index + 1 >= len(self.topics):
-            if self.remaining_sec > WRAP_UP_GUARD_REMAINING_SEC:
+            if self.remaining_sec > guard_sec:
                 mins_left = max(2, round(self.remaining_sec / 60.0))
                 return (
                     False,
@@ -547,7 +634,8 @@ class InterviewWorkflow:
         remaining = self.remaining_sec
 
         # Never jump into wrap-up while significant interview time remains.
-        if next_topic.kind == "wrap_up" and remaining > WRAP_UP_GUARD_REMAINING_SEC:
+        _, follow_up_probe, opening_hint = _mode_flow_guidance(self.context.agenda.mode)
+        if next_topic.kind == "wrap_up" and remaining > guard_sec:
             mins_left = max(2, round(remaining / 60.0))
             logger.info(
                 "Deferred premature advance to wrap-up (%.0fs remaining)",
@@ -558,12 +646,11 @@ class InterviewWorkflow:
                 False,
                 f"Do not move to wrap-up yet and do not call advance_topic again until you are "
                 f"notified that 1 minute remains — there are still about {mins_left} minutes left "
-                f"in the interview. Stay in the technical interview: ask a deeper follow-up on "
-                f"'{cur_title}' or dig into another specific role or project from the candidate's "
-                "resume (architecture trade-offs, failure modes, or metrics).",
+                f"in the interview. Keep interviewing on '{cur_title}' by asking a deeper "
+                f"follow-up probing {follow_up_probe}.",
             )
 
-        # Prevent single-turn topic-hopping on core technical topics before sufficient depth.
+        # Prevent single-turn topic-hopping on core topics before sufficient depth.
         if (
             current is not None
             and current.kind == "topic"
@@ -581,8 +668,7 @@ class InterviewWorkflow:
                 return (
                     False,
                     f"Stay on '{current.title}' a bit longer before moving on. Ask one focused "
-                    "follow-up question probing concrete trade-offs, edge cases, scaling "
-                    "bottlenecks, or measurable impact from their resume or last answer.",
+                    f"follow-up question probing {follow_up_probe}.",
                 )
 
         advanced_topic = await self.advance_to_next_topic(summary=summary)
@@ -597,9 +683,7 @@ class InterviewWorkflow:
         mins = max(1, round(advanced_topic.duration_sec / 60))
         return (
             True,
-            f"Moved to topic '{advanced_topic.title}' (~{mins} min).{focus} "
-            "Ask one concise opening question grounded in a specific role or project "
-            "on their resume.",
+            f"Moved to topic '{advanced_topic.title}' (~{mins} min).{focus} {opening_hint}",
         )
 
     async def _inject_pacing_note(self, agent: Agent, note: str) -> None:
@@ -705,10 +789,17 @@ class InterviewWorkflow:
 
         return False
 
-    def start_pacing(self, session: AgentSession, agent: Agent, room: rtc.Room) -> None:
+    def start_pacing(
+        self,
+        session: AgentSession,
+        agent: Agent,
+        room: rtc.Room,
+        *,
+        started_wall_time: float | None = None,
+    ) -> None:
         self._room = room
         self.started_monotonic = time.monotonic()
-        self.started_wall_time = time.time()
+        self.started_wall_time = started_wall_time if started_wall_time is not None else time.time()
         self._topic_started_monotonic = self.started_monotonic
 
         async def _loop() -> None:

@@ -26,10 +26,22 @@ import {
   MAX_RESUME_BYTES,
   type ResumeListItem,
 } from "@/lib/resume-schema";
-import { saveSessionHandoff } from "@/lib/session-handoff";
-import type {
-  SessionConnectionInfo,
-  SessionDetailItem,
+import {
+  formatInterviewDifficulty,
+  formatInterviewMode,
+  INTERVIEW_DIFFICULTY_OPTIONS,
+  INTERVIEW_DURATION_OPTIONS,
+  INTERVIEW_MODE_OPTIONS,
+  saveSessionHandoff,
+} from "@/lib/session-handoff";
+import {
+  DEFAULT_INTERVIEW_DIFFICULTY,
+  DEFAULT_INTERVIEW_MODE,
+  DEFAULT_SESSION_DURATION_SEC,
+  type InterviewDifficulty,
+  type InterviewMode,
+  type SessionConnectionInfo,
+  type SessionDetailItem,
 } from "@/lib/session-schema";
 import {
   revalidateSessions,
@@ -42,7 +54,7 @@ type StepNumber = 1 | 2 | 3;
 const STEPS = [
   { num: 1, label: "1. Resume" },
   { num: 2, label: "2. Job description" },
-  { num: 3, label: "3. Audio check" },
+  { num: 3, label: "3. Format & audio" },
   { num: 4, label: "4. Interview" },
 ] as const;
 
@@ -102,7 +114,15 @@ export function InterviewSetupWizard({
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const [isReparsingJob, setIsReparsingJob] = useState(false);
 
-  // Step 3 — Audio check & session launch
+  // Step 3 — Interview format, audio check & session launch
+  const [interviewMode, setInterviewMode] = useState<InterviewMode>(
+    DEFAULT_INTERVIEW_MODE,
+  );
+  const [interviewDifficulty, setInterviewDifficulty] =
+    useState<InterviewDifficulty>(DEFAULT_INTERVIEW_DIFFICULTY);
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(
+    DEFAULT_SESSION_DURATION_SEC,
+  );
   const [micReady, setMicReady] = useState(false);
   const [selectedDevices, setSelectedDevices] = useState<{
     micDeviceId: string;
@@ -371,6 +391,9 @@ export function InterviewSetupWizard({
         body: JSON.stringify({
           resumeId: selectedResume.id,
           jobId: selectedJob.id,
+          targetDurationSec,
+          mode: interviewMode,
+          difficulty: interviewDifficulty,
         }),
       });
 
@@ -1017,17 +1040,152 @@ export function InterviewSetupWizard({
         </section>
       ) : null}
 
-      {/* STEP 3: AUDIO & MIC CHECK */}
+      {/* STEP 3: FORMAT & AUDIO CHECK */}
       {activeStep === 3 ? (
-        <section className="space-y-5">
+        <section className="space-y-7">
           <div>
             <h1 className="text-[22px] font-semibold tracking-[-0.03em] text-ink">
-              Check your mic and audio
+              Configure your interview
             </h1>
             <p className="mt-1 max-w-xl text-sm text-ink-muted">
-              Make sure your microphone picks up your voice and you can hear the
-              test chime before joining the call.
+              Choose the round focus, length, and interviewer bar, then verify
+              your microphone and speakers.
             </p>
+          </div>
+
+          {/* Round type — unified hairline ledger instead of 4 identical SaaS cards */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-ink">Round type</p>
+            <div
+              role="radiogroup"
+              aria-label="Interview round type"
+              className="divide-y divide-rule border-y border-rule"
+            >
+              {INTERVIEW_MODE_OPTIONS.map((option) => {
+                const selected = interviewMode === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setInterviewMode(option.value)}
+                    className={cn(
+                      "flex w-full cursor-pointer items-start gap-3.5 px-2 py-3.5 text-left transition-colors",
+                      selected
+                        ? "bg-surface/80"
+                        : "hover:bg-surface/40",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                        selected
+                          ? "border-signal bg-signal"
+                          : "border-ink-muted/45 bg-transparent",
+                      )}
+                    >
+                      {selected ? (
+                        <span className="size-1.5 rounded-full bg-white" />
+                      ) : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={cn(
+                          "block text-sm tracking-[-0.01em]",
+                          selected
+                            ? "font-semibold text-ink"
+                            : "font-medium text-ink/90",
+                        )}
+                      >
+                        {option.label}
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-relaxed text-ink-muted">
+                        {option.description}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Duration & Interviewer bar — aligned recessed segmented controls */}
+          <div className="grid gap-6 sm:grid-cols-2">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-ink">Duration</p>
+              <div
+                role="radiogroup"
+                aria-label="Interview duration"
+                className="grid grid-cols-3 rounded-lg border border-rule bg-surface-subtle p-1"
+              >
+                {INTERVIEW_DURATION_OPTIONS.map((option) => {
+                  const selected = targetDurationSec === option.seconds;
+                  return (
+                    <button
+                      key={option.seconds}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setTargetDurationSec(option.seconds)}
+                      className={cn(
+                        "h-8 cursor-pointer rounded-md text-xs tabular-nums transition-colors",
+                        selected
+                          ? "bg-surface font-semibold text-ink shadow-xs ring-1 ring-rule"
+                          : "font-medium text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-ink-muted">
+                {
+                  INTERVIEW_DURATION_OPTIONS.find(
+                    (o) => o.seconds === targetDurationSec,
+                  )?.hint
+                }
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-ink">Interviewer bar</p>
+              <div
+                role="radiogroup"
+                aria-label="Interviewer strictness"
+                className="grid grid-cols-3 rounded-lg border border-rule bg-surface-subtle p-1"
+              >
+                {INTERVIEW_DIFFICULTY_OPTIONS.map((option) => {
+                  const selected = interviewDifficulty === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setInterviewDifficulty(option.value)}
+                      className={cn(
+                        "h-8 cursor-pointer rounded-md text-xs transition-colors",
+                        selected
+                          ? "bg-surface font-semibold text-ink shadow-xs ring-1 ring-rule"
+                          : "font-medium text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-ink-muted">
+                {
+                  INTERVIEW_DIFFICULTY_OPTIONS.find(
+                    (o) => o.value === interviewDifficulty,
+                  )?.description
+                }
+              </p>
+            </div>
           </div>
 
           <AudioDeviceCheck
@@ -1036,8 +1194,8 @@ export function InterviewSetupWizard({
             onDevicesChange={setSelectedDevices}
           />
 
-          {/* Clean hairline summary ledger */}
-          <dl className="grid gap-3 border-t border-rule pt-4 text-xs sm:grid-cols-3">
+          {/* Clean hairline summary ledger — natural language, zero middle-dots */}
+          <dl className="grid gap-4 border-t border-rule pt-4 text-xs sm:grid-cols-3">
             <div>
               <dt className="text-ink-muted">Resume</dt>
               <dd className="mt-0.5 truncate font-semibold text-ink">
@@ -1045,15 +1203,19 @@ export function InterviewSetupWizard({
               </dd>
             </div>
             <div>
-              <dt className="text-ink-muted">Job description</dt>
+              <dt className="text-ink-muted">Role</dt>
               <dd className="mt-0.5 truncate font-semibold text-ink">
                 {jobSummary}
               </dd>
             </div>
             <div>
-              <dt className="text-ink-muted">Format</dt>
+              <dt className="text-ink-muted">Session</dt>
               <dd className="mt-0.5 font-semibold text-ink">
-                10-minute screening
+                {Math.round(targetDurationSec / 60)}-minute{" "}
+                {interviewMode === "behavioral"
+                  ? "behavioral interview"
+                  : formatInterviewMode(interviewMode).toLowerCase()}{" "}
+                ({formatInterviewDifficulty(interviewDifficulty)})
               </dd>
             </div>
           </dl>
@@ -1091,13 +1253,13 @@ export function InterviewSetupWizard({
                     className="size-3.5 animate-spin"
                     aria-hidden="true"
                   />
-                  <span>Starting screening room…</span>
+                  <span>Starting interview room…</span>
                 </>
               ) : (
                 <>
                   <Mic className="size-3.5" aria-hidden="true" />
                   <span>
-                    {micReady ? "Join screening room" : "Join interview"}
+                    {micReady ? "Join interview room" : "Join interview"}
                   </span>
                 </>
               )}

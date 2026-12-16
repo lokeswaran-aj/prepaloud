@@ -1,16 +1,28 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertCircle,
   ArrowLeft,
   Loader2,
   Mic,
+  Play,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  SessionAudioPlayer,
+  type AudioSeekRequest,
+} from "@/components/sessions/session-audio-player";
 import { SessionReportView } from "@/components/sessions/session-report-view";
 import { cn } from "@/lib/cn";
 import {
@@ -18,6 +30,8 @@ import {
   formatDurationLabel,
   formatEndedReason,
   formatFeedbackStatus,
+  formatInterviewDifficulty,
+  formatInterviewMode,
   formatSessionDate,
   formatSessionStatus,
 } from "@/lib/session-handoff";
@@ -46,6 +60,9 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
     null,
   );
   const highlightTimeoutRef = useRef<number | null>(null);
+  const [seekRequest, setSeekRequest] = useState<AudioSeekRequest | null>(null);
+  const seekNonceRef = useRef(0);
+  const [playingTurnId, setPlayingTurnId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isRegrading, setIsRegrading] = useState(false);
@@ -56,6 +73,7 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
       setConfirmDelete(false);
       setErrorMessage(null);
       setHighlightedTurnId(null);
+      setPlayingTurnId(null);
       if (highlightTimeoutRef.current !== null) {
         window.clearTimeout(highlightTimeoutRef.current);
         highlightTimeoutRef.current = null;
@@ -133,6 +151,52 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
     if (!selectedTopicId) return session.transcript;
     return session.transcript.filter((t) => t.topicId === selectedTopicId);
   }, [selectedTopicId, session.transcript]);
+
+  const coachingTimestamps = useMemo(
+    () =>
+      (session.report?.coachingMoments ?? []).map((m) => m.timestampSec),
+    [session.report],
+  );
+
+  const handlePlaybackChange = useCallback(
+    (currentTimeSec: number, playing: boolean) => {
+      if (!playing) {
+        setPlayingTurnId(null);
+        return;
+      }
+      const active = session.transcript.find(
+        (turn) =>
+          currentTimeSec >= Math.max(0, turn.startOffsetSec - 0.3) &&
+          currentTimeSec <= turn.endOffsetSec + 0.6,
+      );
+      setPlayingTurnId(active?.id ?? null);
+    },
+    [session.transcript],
+  );
+
+  function handlePlayAt(seconds: number) {
+    seekNonceRef.current += 1;
+    setSeekRequest({
+      seconds: Math.max(0, seconds),
+      autoPlay: true,
+      nonce: seekNonceRef.current,
+    });
+  }
+
+  function handlePlayMoment(timestampSec: number, turnId: string | null) {
+    // 1-second lead-in so the user catches the start of their sentence cleanly.
+    handlePlayAt(Math.max(0, timestampSec - 1));
+    if (turnId) {
+      setHighlightedTurnId(turnId);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedTurnId(null);
+        highlightTimeoutRef.current = null;
+      }, 2600);
+    }
+  }
 
   async function handleRegrade() {
     if (isRegrading) return;
@@ -221,6 +285,7 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
     session.feedbackStatus === "ready" &&
     session.report !== null &&
     (session.report.overallScore !== null || Boolean(session.report.summary));
+  const hasRecording = Boolean(session.recordingStorageKey);
 
   return (
     <div className="space-y-8">
@@ -318,19 +383,27 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
 
         <dl className="grid grid-cols-2 gap-4 text-xs sm:grid-cols-4">
           <div>
-            <dt className="text-ink-muted">Status</dt>
-            <dd className="mt-0.5 font-semibold text-ink">
-              {endedLabel && session.status === "completed"
-                ? endedLabel
-                : formatSessionStatus(session.status)}
+            <dt className="text-ink-muted">Round</dt>
+            <dd className="mt-0.5 flex flex-wrap items-baseline gap-1.5 font-semibold text-ink">
+              <span>{formatInterviewMode(session.agenda.mode)}</span>
+              {session.agenda.difficulty &&
+              session.agenda.difficulty !== "standard" ? (
+                <span className="font-normal text-ink-muted">
+                  ({formatInterviewDifficulty(session.agenda.difficulty)})
+                </span>
+              ) : null}
             </dd>
           </div>
           <div>
-            <dt className="text-ink-muted">Duration</dt>
+            <dt className="text-ink-muted">
+              {session.status === "completed" ? "Duration" : "Status"}
+            </dt>
             <dd className="mt-0.5 font-semibold tabular-nums text-ink">
-              {session.actualDurationSec !== null
-                ? formatDurationLabel(session.actualDurationSec)
-                : `${formatDurationLabel(session.targetDurationSec)} planned`}
+              {session.status === "completed"
+                ? session.actualDurationSec !== null
+                  ? formatDurationLabel(session.actualDurationSec)
+                  : formatDurationLabel(session.targetDurationSec)
+                : endedLabel || formatSessionStatus(session.status)}
             </dd>
           </div>
           <div>
@@ -347,6 +420,20 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
           </div>
         </dl>
       </header>
+
+      {/* Dual-lane voice conversation audio player */}
+      {hasRecording ? (
+        <SessionAudioPlayer
+          key={session.id}
+          sessionId={session.id}
+          fallbackDurationSec={session.actualDurationSec}
+          turns={session.transcript}
+          topicTitleMap={topicTitleMap}
+          coachingTimestamps={coachingTimestamps}
+          seekRequest={seekRequest}
+          onPlaybackChange={handlePlaybackChange}
+        />
+      ) : null}
 
       {/* Feedback notes section */}
       <section aria-labelledby="feedback-heading" className="space-y-5">
@@ -383,7 +470,9 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
             report={session.report}
             transcript={session.transcript}
             topicTitleMap={topicTitleMap}
+            hasRecording={hasRecording}
             onJumpToTurn={handleJumpToTurn}
+            onPlayMoment={handlePlayMoment}
           />
         ) : session.feedbackStatus === "processing" ? (
           <div className="flex items-center gap-2.5 py-2 text-xs text-ink-muted">
@@ -515,6 +604,7 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
             {visibleTurns.map((turn) => {
               const isAssistant = turn.role === "assistant";
               const isHighlighted = highlightedTurnId === turn.id;
+              const isCurrentlyPlaying = playingTurnId === turn.id;
               const topicLabel = turn.topicId
                 ? topicTitleMap.get(turn.topicId)
                 : null;
@@ -524,7 +614,7 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
                   id={`turn-${turn.id}`}
                   className={cn(
                     "-mx-3 rounded-lg px-3 py-4 transition-colors duration-300",
-                    isHighlighted ? "bg-signal/10" : "",
+                    isHighlighted || isCurrentlyPlaying ? "bg-signal/10" : "",
                   )}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -551,9 +641,29 @@ export function SessionDetailView({ initialSession }: SessionDetailViewProps) {
                       ) : null}
                     </div>
 
-                    <span className="text-xs tabular-nums text-ink-muted">
-                      {formatClock(turn.startOffsetSec)}
-                    </span>
+                    {hasRecording ? (
+                      <button
+                        type="button"
+                        onClick={() => handlePlayAt(turn.startOffsetSec)}
+                        aria-label={`Play from ${formatClock(turn.startOffsetSec)}`}
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs tabular-nums transition-colors",
+                          isCurrentlyPlaying
+                            ? "bg-signal/15 font-semibold text-signal-ink dark:text-signal-bright"
+                            : "text-ink-muted hover:bg-surface hover:text-ink",
+                        )}
+                      >
+                        <Play
+                          className="size-2.5 fill-current"
+                          aria-hidden="true"
+                        />
+                        <span>{formatClock(turn.startOffsetSec)}</span>
+                      </button>
+                    ) : (
+                      <span className="text-xs tabular-nums text-ink-muted">
+                        {formatClock(turn.startOffsetSec)}
+                      </span>
+                    )}
                   </div>
 
                   <p className="mt-1.5 max-w-[74ch] text-sm leading-relaxed text-ink/90">

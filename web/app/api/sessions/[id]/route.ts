@@ -10,6 +10,7 @@ import {
   sessionGradeTaskKey,
 } from "@/lib/parse-cancellation";
 import { getUserSession } from "@/lib/sessions";
+import { deleteStorageObject } from "@/lib/storage";
 
 const uuidParamSchema = z.uuid();
 
@@ -57,13 +58,30 @@ export async function DELETE(
         eq(interviewSessions.userId, authSession.user.id),
       ),
     )
-    .returning({ id: interviewSessions.id });
+    .returning({
+      id: interviewSessions.id,
+      recordingStorageKey: interviewSessions.recordingStorageKey,
+    });
 
   if (deleted.length === 0) {
     return noStoreJson({ error: "Session not found." }, { status: 404 });
   }
 
   cancelBackgroundTask(sessionGradeTaskKey(id), "deleted");
+
+  const deletedRecordingKey = deleted[0]?.recordingStorageKey;
+  if (deletedRecordingKey) {
+    try {
+      await deleteStorageObject(deletedRecordingKey);
+    } catch (error) {
+      logger.warn("Failed to delete session recording object from storage", {
+        event: "session.recording_delete_failed",
+        sessionId: id,
+        storageKey: deletedRecordingKey,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   logger.info("Interview session deleted", {
     event: "session.deleted",
