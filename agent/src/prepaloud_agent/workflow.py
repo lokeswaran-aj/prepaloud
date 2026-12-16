@@ -611,6 +611,31 @@ class InterviewWorkflow:
             max(ONE_MINUTE_WARNING_SEC, self.context.target_duration_sec * 0.2),
         )
 
+    def can_advance_topic_now(self) -> bool:
+        """Return True only when an LLM-initiated advance_topic call would be permitted.
+
+        Filtering advance_topic out of the LLM's active tool list while False avoids wasted
+        double-LLM round-trips on turns where the pacing guard would defer the transition.
+        """
+        if self.current_topic_index + 1 >= len(self.topics):
+            return False
+
+        next_topic = self.topics[self.current_topic_index + 1]
+        if next_topic.kind == "wrap_up" and self.remaining_sec > self.wrap_up_guard_remaining_sec:
+            return False
+
+        current = self.current_topic
+        if (
+            current is not None
+            and current.kind == "topic"
+            and self.current_topic_index not in self._nudged_topics
+        ):
+            min_topic_sec = min(MIN_CORE_TOPIC_SEC, current.duration_sec * 0.45)
+            if self.elapsed_on_current_topic_sec < min_topic_sec:
+                return False
+
+        return True
+
     async def request_topic_advance(self, *, summary: str = "") -> tuple[bool, str]:
         """Handle an LLM-initiated advance_topic call with minimum-depth & time guards."""
         current = self.current_topic

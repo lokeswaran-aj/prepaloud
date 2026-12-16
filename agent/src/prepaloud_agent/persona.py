@@ -86,7 +86,15 @@ class RecruiterAgent(Agent):
         emitted_text = False
         emitted_tool_call = False
 
-        async for item in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+        effective_tools = tools
+        if self._workflow is not None and not self._workflow.can_advance_topic_now():
+            effective_tools = [
+                tool
+                for tool in tools
+                if getattr(getattr(tool, "info", None), "name", None) != "advance_topic"
+            ]
+
+        async for item in Agent.default.llm_node(self, chat_ctx, effective_tools, model_settings):
             if isinstance(item, str):
                 cleaned = sanitizer.push(item)
                 if cleaned:

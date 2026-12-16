@@ -25,7 +25,12 @@ from prepaloud_agent.backend import (
 from prepaloud_agent.config import AgentConfig
 from prepaloud_agent.main import build_llm, build_tts
 from prepaloud_agent.metrics import LatencyTracker
-from prepaloud_agent.recording import transcode_ogg_to_mono_mp3
+from prepaloud_agent.recording import (
+    SessionAudioRecorder,
+    _SpoolAudioInput,
+    _SpoolAudioOutput,
+    encode_spool_to_mono_mp3,
+)
 from prepaloud_agent.stt import FlushingGeminiSTT, _FlushingRecognizeStream, create_gemini_stt
 from prepaloud_agent.workflow import (
     InterviewWorkflow,
@@ -472,11 +477,13 @@ async def test_request_topic_advance_guards_premature_hops_and_early_wrap_up() -
     workflow = InterviewWorkflow(ctx)
 
     # Intro -> Topic 1 is allowed immediately.
+    assert workflow.can_advance_topic_now() is True
     advanced, _ = await workflow.request_topic_advance(summary="intro done")
     assert advanced is True
     assert workflow.current_topic_id == "topic-1-frontend"
 
-    # Immediately trying to skip Topic 1 after <60s without a nudge is blocked.
+    # Immediately trying to skip Topic 1 after <60s without a nudge is blocked (and gated).
+    assert workflow.can_advance_topic_now() is False
     advanced, guidance = await workflow.request_topic_advance(summary="shallow answer")
     assert advanced is False
     assert workflow.current_topic_id == "topic-1-frontend"
@@ -485,6 +492,7 @@ async def test_request_topic_advance_guards_premature_hops_and_early_wrap_up() -
     # After 75s on Topic 1, advancing to Topic 2 succeeds.
     workflow._topic_started_monotonic -= 75.0
     workflow.started_monotonic -= 120.0
+    assert workflow.can_advance_topic_now() is True
     advanced, _ = await workflow.request_topic_advance(summary="covered frontend")
     assert advanced is True
     assert workflow.current_topic_id == "topic-2-backend"
@@ -492,6 +500,7 @@ async def test_request_topic_advance_guards_premature_hops_and_early_wrap_up() -
     # Even after 75s on the last core topic, jumping to wrap-up with ~6.5 min left is blocked!
     workflow._topic_started_monotonic -= 75.0
     workflow.started_monotonic -= 90.0
+    assert workflow.can_advance_topic_now() is False
     advanced, guidance = await workflow.request_topic_advance(summary="covered backend")
     assert advanced is False
     assert workflow.current_topic_id == "topic-2-backend"
@@ -499,9 +508,11 @@ async def test_request_topic_advance_guards_premature_hops_and_early_wrap_up() -
 
     # Once <=90s remain in the interview, moving to wrap-up is permitted.
     workflow.started_monotonic -= 320.0  # ~530s elapsed -> ~70s remaining
+    assert workflow.can_advance_topic_now() is True
     advanced, _ = await workflow.request_topic_advance(summary="ready to wrap up")
     assert advanced is True
     assert workflow.current_topic_id == "wrap-up"
+    assert workflow.can_advance_topic_now() is False
 
 
 def test_interview_modes_and_difficulty_tailor_instructions() -> None:
@@ -547,22 +558,104 @@ def test_interview_modes_and_difficulty_tailor_instructions() -> None:
     assert InterviewWorkflow(beh_ctx).wrap_up_guard_remaining_sec == pytest.approx(60.0)
 
 
-def test_transcode_ogg_to_mono_mp3_produces_valid_audio(tmp_path: Path) -> None:
-    ogg_path = tmp_path / "call.ogg"
-    with av.open(str(ogg_path), mode="w", format="ogg") as container:
-        stream = container.add_stream("libopus", rate=24000, layout="stereo")
-        t = np.linspace(0, 1.5, 36000, dtype=np.float32)
-        left = 0.25 * np.sin(2 * np.pi * 440 * t)
-        right = 0.25 * np.sin(2 * np.pi * 660 * t)
-        frame = av.AudioFrame.from_ndarray(np.stack([left, right]), format="fltp", layout="stereo")
-        frame.sample_rate = 24000
-        for pkt in stream.encode(frame):
-            container.mux(pkt)
-        for pkt in stream.encode(None):
-            container.mux(pkt)
+async def test_spool_session_audio_recorder_mixes_rates_trims_interruptions_and_soft_limits(
+    tmp_path: Path,
+) -> None:
+    import io as stdlib_io
+    from types import SimpleNamespace
 
-    mp3_bytes = transcode_ogg_to_mono_mp3(ogg_path)
+    from livekit.agents.voice import io as voice_io
+
+    class _DummyInput(voice_io.AudioInput):
+        def __init__(self, frames: list[rtc.AudioFrame]) -> None:
+            super().__init__(label="dummy-in")
+            self._iter = iter(frames)
+
+        async def __anext__(self) -> rtc.AudioFrame:
+            try:
+                return next(self._iter)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    class _DummyOutput(voice_io.AudioOutput):
+        def __init__(self) -> None:
+            super().__init__(
+                label="dummy-out",
+                capabilities=voice_io.AudioOutputCapabilities(pause=True),
+            )
+            self.captured: list[rtc.AudioFrame] = []
+
+        async def capture_frame(self, frame: rtc.AudioFrame) -> None:
+            await super().capture_frame(frame)
+            self.captured.append(frame)
+
+        def flush(self) -> None:
+            super().flush()
+
+        def clear_buffer(self) -> None:
+            pass
+
+    # Build 1.0s of 48 kHz mono candidate speech (50 x 20ms frames) at 0.85 amplitude.
+    t_in = np.linspace(0, 1.0, 48_000, endpoint=False, dtype=np.float32)
+    pcm_in = (0.85 * np.sin(2 * np.pi * 440 * t_in) * 32767.0).astype("<i2")
+    in_frames = [
+        rtc.AudioFrame(
+            data=pcm_in[i * 960 : (i + 1) * 960].tobytes(),
+            sample_rate=48_000,
+            num_channels=1,
+            samples_per_channel=960,
+        )
+        for i in range(50)
+    ]
+
+    # Build 2.0s of 24 kHz mono agent speech at 0.85 amplitude, interrupted after 0.6s.
+    t_out = np.linspace(0, 2.0, 48_000, endpoint=False, dtype=np.float32)
+    pcm_out = (0.85 * np.sin(2 * np.pi * 660 * t_out) * 32767.0).astype("<i2")
+    out_frame = rtc.AudioFrame(
+        data=pcm_out.tobytes(),
+        sample_rate=24_000,
+        num_channels=1,
+        samples_per_channel=48_000,
+    )
+
+    dummy_in = _DummyInput(in_frames)
+    dummy_out = _DummyOutput()
+    fake_session = SimpleNamespace(
+        input=SimpleNamespace(audio=dummy_in),
+        output=SimpleNamespace(audio=dummy_out),
+    )
+
+    recorder = SessionAudioRecorder(fake_session, session_id="test-spool")  # type: ignore[arg-type]
+    assert await recorder.start() is True
+    assert isinstance(fake_session.input.audio, _SpoolAudioInput)
+    assert isinstance(fake_session.output.audio, _SpoolAudioOutput)
+    assert recorder.started_wall_time is not None
+    t0 = recorder.started_wall_time
+
+    # Stream input frames directly with deterministic timestamps at [0.0s .. 1.0s).
+    for idx, frame in enumerate(in_frames):
+        recorder._enqueue_input(t0 + idx * 0.02, frame)
+
+    # Capture 2.0s TTS output, but report only 0.6s played starting at t0 + 0.5s (barge-in).
+    await fake_session.output.audio.capture_frame(out_frame)
+    fake_session.output.audio.flush()
+    fake_session.output.audio.on_playback_started(created_at=t0 + 0.5)
+    fake_session.output.audio.on_playback_progressed(started_at=t0 + 0.5, offset=0.0, duration=0.6)
+    fake_session.output.audio.on_playback_finished(playback_position=0.6, interrupted=True)
+
+    # Downstream audio output must receive the frame untouched.
+    assert len(dummy_out.captured) == 1
+
+    mp3_bytes = await recorder.finalize()
+    assert mp3_bytes is not None
     assert len(mp3_bytes) > 2000
 
-    # Missing or empty files cleanly return empty bytes.
-    assert transcode_ogg_to_mono_mp3(tmp_path / "missing.ogg") == b""
+    # Decode MP3 and confirm interruption trimming (~1.1s total, not 2.5s) and clean audio.
+    with av.open(stdlib_io.BytesIO(mp3_bytes), mode="r", format="mp3") as container:
+        decoded = np.concatenate([f.to_ndarray().reshape(-1) for f in container.decode(audio=0)])
+        duration_sec = decoded.size / 24_000.0
+        assert 0.95 <= duration_sec <= 1.35
+        assert float(np.max(np.abs(decoded))) <= 1.0
+
+    # Missing or empty spool files cleanly return empty bytes.
+    assert encode_spool_to_mono_mp3(tmp_path / "missing.pcmspool") == b""
