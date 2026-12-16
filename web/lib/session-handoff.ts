@@ -1,5 +1,7 @@
 import type {
+  InterviewDifficulty,
   InterviewFeedbackStatus,
+  InterviewMode,
   InterviewSessionStatus,
   SessionConnectionInfo,
 } from "@/lib/session-schema";
@@ -161,4 +163,102 @@ export function formatSessionDate(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
   }).format(date);
+}
+
+export const INTERVIEW_MODE_OPTIONS: ReadonlyArray<{
+  value: InterviewMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    value: "screening",
+    label: "Recruiter screen",
+    shortLabel: "Screening",
+    description:
+      "Balanced check on background, core stack depth, and role alignment.",
+  },
+  {
+    value: "technical",
+    label: "Technical deep-dive",
+    shortLabel: "Technical",
+    description:
+      "Drills into implementation trade-offs, debugging, and bottlenecks from your resume.",
+  },
+  {
+    value: "system_design",
+    label: "System design",
+    shortLabel: "System design",
+    description:
+      "Open-ended architecture, APIs, data modeling, and scaling tailored to the role.",
+  },
+  {
+    value: "behavioral",
+    label: "Behavioral (STAR)",
+    shortLabel: "Behavioral",
+    description:
+      "Probes ownership, conflict resolution, incidents, and measurable leadership impact.",
+  },
+];
+
+export const INTERVIEW_DIFFICULTY_OPTIONS: ReadonlyArray<{
+  value: InterviewDifficulty;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "supportive",
+    label: "Warm",
+    description: "Encouraging follow-ups with gentle nudges.",
+  },
+  {
+    value: "standard",
+    label: "Realistic",
+    description: "Steady senior interviewer bar.",
+  },
+  {
+    value: "bar_raiser",
+    label: "Bar raiser",
+    description: "Direct pushback on edge cases and metrics.",
+  },
+];
+
+export const INTERVIEW_DURATION_OPTIONS: ReadonlyArray<{
+  seconds: number;
+  label: string;
+  hint: string;
+}> = [
+  { seconds: 300, label: "5 min", hint: "Quick warm-up" },
+  { seconds: 600, label: "10 min", hint: "Standard screen" },
+  { seconds: 900, label: "15 min", hint: "Full deep-dive" },
+];
+
+export function formatInterviewMode(
+  mode: InterviewMode | null | undefined,
+): string {
+  switch (mode) {
+    case "technical":
+      return "Technical deep-dive";
+    case "system_design":
+      return "System design";
+    case "behavioral":
+      return "Behavioral";
+    case "screening":
+    default:
+      return "Recruiter screen";
+  }
+}
+
+export function formatInterviewDifficulty(
+  difficulty: InterviewDifficulty | null | undefined,
+): string {
+  switch (difficulty) {
+    case "supportive":
+      return "Warm";
+    case "bar_raiser":
+      return "Bar raiser";
+    case "standard":
+    default:
+      return "Realistic";
+  }
 }

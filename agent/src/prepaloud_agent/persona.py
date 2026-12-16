@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from livekit.agents import Agent, FlushSentinel, ModelSettings, RunContext, function_tool, llm
 
-from prepaloud_agent.workflow import WRAP_UP_GUARD_REMAINING_SEC, StreamingSpeechSanitizer
+from prepaloud_agent.workflow import StreamingSpeechSanitizer
 
 if TYPE_CHECKING:
     from prepaloud_agent.workflow import InterviewWorkflow
@@ -126,10 +126,22 @@ class RecruiterAgent(Agent):
 
         if not emitted_text and not emitted_tool_call:
             logger.warning("LLM produced an empty spoken turn; emitting recovery follow-up")
-            fallback = (
-                "Makes sense — what was the trickiest technical trade-off or failure mode "
-                "you had to handle there?"
-            )
+            mode = self._workflow.context.agenda.mode if self._workflow else "screening"
+            if mode == "behavioral":
+                fallback = (
+                    "Makes sense — what part of that decision did you personally own, and "
+                    "what outcome did it drive?"
+                )
+            elif mode == "system_design":
+                fallback = (
+                    "Makes sense — how would that design hold up under a sudden traffic spike "
+                    "or downstream failure?"
+                )
+            else:
+                fallback = (
+                    "Makes sense — what was the trickiest technical trade-off or failure mode "
+                    "you had to handle there?"
+                )
             if saw_chat_chunk:
                 yield llm.ChatChunk(
                     id=last_chunk_id,
@@ -158,7 +170,7 @@ class RecruiterAgent(Agent):
             in_wrap_up = current is not None and current.kind == "wrap_up"
             premature_closing = (
                 not in_wrap_up
-                and self._workflow.remaining_sec > WRAP_UP_GUARD_REMAINING_SEC
+                and self._workflow.remaining_sec > self._workflow.wrap_up_guard_remaining_sec
                 and any(
                     token in normalized_reason.lower()
                     for token in ("closing", "wrap", "complete", "finished", "done", "agenda")
@@ -174,7 +186,7 @@ class RecruiterAgent(Agent):
                 return (
                     f"Do not end the interview yet — there are still about {mins_left} minutes "
                     "left and the candidate did not ask to stop early. Keep interviewing by "
-                    "asking a concrete follow-up grounded in their resume."
+                    "asking a concrete follow-up for the current interview topic."
                 )
 
             self._workflow.ended_reason = normalized_reason

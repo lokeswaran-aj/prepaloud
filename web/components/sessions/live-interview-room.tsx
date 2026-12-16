@@ -19,6 +19,7 @@ import {
   ArrowLeft,
   Captions,
   Check,
+  ChevronDown,
   Loader2,
   Mic,
   MicOff,
@@ -33,6 +34,7 @@ import { cn } from "@/lib/cn";
 import {
   consumeSessionHandoff,
   formatClock,
+  formatInterviewMode,
 } from "@/lib/session-handoff";
 import type {
   SessionConnectionInfo,
@@ -324,6 +326,9 @@ function ActiveRoomStage({
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
+          <span className="hidden text-xs text-ink-muted md:inline">
+            {formatInterviewMode(session.agenda.mode)}
+          </span>
           <div
             className={cn(
               "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors",
@@ -416,7 +421,7 @@ function ActiveRoomStage({
               />
               <span>
                 {session.jobCompany
-                  ? `Alex · ${session.jobCompany} interviewer`
+                  ? `Alex, ${session.jobCompany}`
                   : "Alex, technical interviewer"}
               </span>
             </div>
@@ -546,46 +551,64 @@ function ActiveRoomStage({
           <div className="mx-auto mb-3.5 grid max-w-xl gap-3 rounded-xl border border-rule bg-surface-subtle p-3.5 sm:grid-cols-2">
             <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-semibold text-ink">Microphone</span>
-              <select
-                value={micSelect.activeDeviceId}
-                onChange={(e) => {
-                  setDeviceError(null);
-                  void micSelect.setActiveMediaDevice(e.target.value);
-                }}
-                className="h-9 rounded-lg border border-rule bg-surface px-3 text-xs text-ink outline-none focus:border-ink"
-              >
-                {micSelect.devices.length === 0 ? (
-                  <option value="">System default</option>
-                ) : (
-                  micSelect.devices.map((device, idx) => (
-                    <option key={device.deviceId || idx} value={device.deviceId}>
-                      {device.label || `Microphone ${idx + 1}`}
-                    </option>
-                  ))
-                )}
-              </select>
+              <div className="relative">
+                <select
+                  value={micSelect.activeDeviceId}
+                  onChange={(e) => {
+                    setDeviceError(null);
+                    void micSelect.setActiveMediaDevice(e.target.value);
+                  }}
+                  className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-rule bg-surface pr-9 pl-3 text-xs text-ink outline-none focus:border-ink"
+                >
+                  {micSelect.devices.length === 0 ? (
+                    <option value="">System default</option>
+                  ) : (
+                    micSelect.devices.map((device, idx) => (
+                      <option
+                        key={device.deviceId || idx}
+                        value={device.deviceId}
+                      >
+                        {device.label || `Microphone ${idx + 1}`}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-muted"
+                  aria-hidden="true"
+                />
+              </div>
             </label>
 
             <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-semibold text-ink">Speaker output</span>
-              <select
-                value={speakerSelect.activeDeviceId}
-                onChange={(e) => {
-                  setDeviceError(null);
-                  void speakerSelect.setActiveMediaDevice(e.target.value);
-                }}
-                className="h-9 rounded-lg border border-rule bg-surface px-3 text-xs text-ink outline-none focus:border-ink"
-              >
-                {speakerSelect.devices.length === 0 ? (
-                  <option value="">System default</option>
-                ) : (
-                  speakerSelect.devices.map((device, idx) => (
-                    <option key={device.deviceId || idx} value={device.deviceId}>
-                      {device.label || `Speaker ${idx + 1}`}
-                    </option>
-                  ))
-                )}
-              </select>
+              <div className="relative">
+                <select
+                  value={speakerSelect.activeDeviceId}
+                  onChange={(e) => {
+                    setDeviceError(null);
+                    void speakerSelect.setActiveMediaDevice(e.target.value);
+                  }}
+                  className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-rule bg-surface pr-9 pl-3 text-xs text-ink outline-none focus:border-ink"
+                >
+                  {speakerSelect.devices.length === 0 ? (
+                    <option value="">System default</option>
+                  ) : (
+                    speakerSelect.devices.map((device, idx) => (
+                      <option
+                        key={device.deviceId || idx}
+                        value={device.deviceId}
+                      >
+                        {device.label || `Speaker ${idx + 1}`}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-muted"
+                  aria-hidden="true"
+                />
+              </div>
             </label>
           </div>
         ) : null}
@@ -737,8 +760,8 @@ export function LiveInterviewRoom({ session }: LiveInterviewRoomProps) {
       setState({ phase: "saving", reason });
 
       void (async () => {
-        // Give the agent's shutdown callback up to ~8s to persist transcript & usage.
-        for (let attempt = 0; attempt < 8; attempt++) {
+        // Give the agent's shutdown callback up to ~15s to finalize audio, upload & persist transcript.
+        for (let attempt = 0; attempt < 15; attempt++) {
           try {
             const res = await fetch(`/api/sessions/${session.id}`, {
               cache: "no-store",
@@ -802,7 +825,7 @@ export function LiveInterviewRoom({ session }: LiveInterviewRoomProps) {
         />
         <p className="mt-4 text-sm font-semibold">{state.reason}</p>
         <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-ink-muted">
-          Saving your conversation transcript…
+          Saving your recording and conversation transcript…
         </p>
         <Link
           href={`/app/sessions/${session.id}`}

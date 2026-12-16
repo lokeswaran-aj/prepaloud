@@ -14,6 +14,7 @@ import {
   formatDurationLabel,
   formatEndedReason,
   formatHireSignal,
+  formatInterviewMode,
   formatSessionDate,
   formatSessionStatus,
   hireSignalBadgeClasses,
@@ -167,6 +168,7 @@ export function SessionsPanel({ initialSessions }: SessionsPanelProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-ink-muted">
+                  <span>{formatInterviewMode(item.agenda.mode)}</span>
                   <span className="truncate">{item.resumeFileName}</span>
                   <span>{durationText}</span>
                   {item.transcriptTurnCount > 0 ? (

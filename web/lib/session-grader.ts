@@ -20,10 +20,14 @@ import {
 } from "@/lib/parse-cancellation";
 import type { ParsedResume } from "@/lib/resume-schema";
 import {
+  DEFAULT_INTERVIEW_DIFFICULTY,
+  DEFAULT_INTERVIEW_MODE,
   generatedReportSchema,
   HIRE_SIGNALS,
   type GeneratedInterviewReport,
   type InterviewAgenda,
+  type InterviewDifficulty,
+  type InterviewMode,
   type TranscriptTurn,
 } from "@/lib/session-schema";
 
@@ -42,7 +46,7 @@ const GRADING_RESPONSE_JSON_SCHEMA = {
       type: Type.STRING,
       enum: [...HIRE_SIGNALS],
       description:
-        "Hiring recommendation for moving this candidate forward past the initial recruiter screen.",
+        "Hiring recommendation for advancing this candidate based on performance in this interview round.",
     },
     summary: {
       type: Type.STRING,
@@ -156,7 +160,7 @@ const GRADING_RESPONSE_JSON_SCHEMA = {
 };
 
 const GRADING_SYSTEM_INSTRUCTION = [
-  "You are a calibrated senior technical recruiter evaluating a completed mock screening interview for PrepAloud.",
+  "You are a calibrated senior technical interviewer evaluating a completed mock interview for PrepAloud.",
   "Your feedback must be direct, specific, evidence-backed, and genuinely helpful to the candidate.",
   "Follow these rules strictly:",
   "- Return compact minified JSON matching the schema.",
@@ -179,10 +183,40 @@ export interface GradeSessionInput {
   turns: TranscriptTurn[];
 }
 
+function describeModeRubric(
+  mode: InterviewMode,
+  difficulty: InterviewDifficulty,
+): string {
+  const modeFocus = (() => {
+    switch (mode) {
+      case "technical":
+        return "Technical deep-dive round: evaluate concrete engineering depth, implementation trade-offs, debugging rigor, and performance/bottleneck awareness.";
+      case "system_design":
+        return "System design round: evaluate requirements clarification, API & data modeling, architecture trade-offs, scaling/bottleneck analysis, and failure-mode handling.";
+      case "behavioral":
+        return "Behavioral (STAR) round: evaluate story clarity (Situation, Task, Action, Result), explicit personal ownership ('I' vs 'we'), conflict/ambiguity navigation, and measurable outcomes.";
+      case "screening":
+      default:
+        return "Recruiter & technical screening round: evaluate role fit, technical breadth grounded in the resume, clarity, and readiness for next-stage interviews.";
+    }
+  })();
+
+  const barNote =
+    difficulty === "bar_raiser"
+      ? "Calibrate against a strict bar-raiser standard — penalize vague claims, unverified numbers, or skipped edge cases."
+      : difficulty === "supportive"
+        ? "Calibrate fairly for a warm practice session while still giving honest, specific guidance on what to strengthen."
+        : "Calibrate against a realistic senior hiring bar.";
+
+  return `${modeFocus} ${barNote}`;
+}
+
 function buildGradingPrompt(input: GradeSessionInput): string {
   const roleLabel = input.jobCompany
     ? `${input.jobTitle} at ${input.jobCompany}`
     : input.jobTitle;
+  const mode = input.agenda?.mode ?? DEFAULT_INTERVIEW_MODE;
+  const difficulty = input.agenda?.difficulty ?? DEFAULT_INTERVIEW_DIFFICULTY;
 
   const agendaLines = (input.agenda?.topics ?? []).map(
     (topic, idx) =>
@@ -197,6 +231,8 @@ function buildGradingPrompt(input: GradeSessionInput): string {
 
   const sections = [
     `Target role: ${roleLabel}`,
+    `Interview format: mode=${mode} | difficulty=${difficulty}`,
+    `Evaluation rubric: ${describeModeRubric(mode, difficulty)}`,
     `Call duration: ${input.actualDurationSec ?? 0}s actual / ${input.targetDurationSec}s planned (endedReason=${input.endedReason ?? "completed"})`,
     "",
     "Planned agenda topics:",

@@ -23,6 +23,25 @@ export type TranscriptTurnRole = (typeof TRANSCRIPT_TURN_ROLES)[number];
 export const AGENDA_TOPIC_KINDS = ["intro", "topic", "wrap_up"] as const;
 export type AgendaTopicKind = (typeof AGENDA_TOPIC_KINDS)[number];
 
+export const INTERVIEW_MODES = [
+  "screening",
+  "technical",
+  "system_design",
+  "behavioral",
+] as const;
+export type InterviewMode = (typeof INTERVIEW_MODES)[number];
+
+export const INTERVIEW_DIFFICULTIES = [
+  "supportive",
+  "standard",
+  "bar_raiser",
+] as const;
+export type InterviewDifficulty = (typeof INTERVIEW_DIFFICULTIES)[number];
+
+export const DEFAULT_INTERVIEW_MODE: InterviewMode = "screening";
+export const DEFAULT_INTERVIEW_DIFFICULTY: InterviewDifficulty = "standard";
+export const INTERVIEW_DURATION_PRESETS = [300, 600, 900] as const;
+
 export const agendaTopicSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -36,6 +55,8 @@ export type AgendaTopic = z.infer<typeof agendaTopicSchema>;
 
 export const interviewAgendaSchema = z.object({
   totalDurationSec: z.number().int().positive(),
+  mode: z.enum(INTERVIEW_MODES).optional(),
+  difficulty: z.enum(INTERVIEW_DIFFICULTIES).optional(),
   topics: z.array(agendaTopicSchema).min(1),
 });
 
@@ -132,6 +153,10 @@ export const createSessionSchema = z.object({
     .min(MIN_SESSION_DURATION_SEC)
     .max(MAX_SESSION_DURATION_SEC)
     .default(DEFAULT_SESSION_DURATION_SEC),
+  mode: z.enum(INTERVIEW_MODES).default(DEFAULT_INTERVIEW_MODE),
+  difficulty: z
+    .enum(INTERVIEW_DIFFICULTIES)
+    .default(DEFAULT_INTERVIEW_DIFFICULTY),
 });
 
 export type CreateSessionInput = z.infer<typeof createSessionSchema>;

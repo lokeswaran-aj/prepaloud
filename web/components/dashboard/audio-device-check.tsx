@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Mic, MicOff, Volume2, AlertCircle } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  Mic,
+  MicOff,
+  Volume2,
+} from "lucide-react";
 import { cn } from "@/lib/cn";
 
 interface AudioDeviceCheckProps {
@@ -225,28 +232,34 @@ export function AudioDeviceCheck({
           >
             Microphone
           </label>
-          <select
-            id="audio-mic-select"
-            value={selectedMic}
-            onChange={(e) => {
-              const nextId = e.target.value;
-              setSelectedMic(nextId);
-              if (micStatus === "active") {
-                void startMicTest(nextId);
-              }
-            }}
-            className="h-9 w-full rounded-lg border border-rule bg-surface-subtle px-3 text-xs text-ink outline-none focus:border-ink"
-          >
-            {mics.length === 0 ? (
-              <option value="">System default microphone</option>
-            ) : (
-              mics.map((device, index) => (
-                <option key={device.deviceId || index} value={device.deviceId}>
-                  {device.label || `Microphone ${index + 1}`}
-                </option>
-              ))
-            )}
-          </select>
+          <div className="relative">
+            <select
+              id="audio-mic-select"
+              value={selectedMic}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedMic(nextId);
+                if (micStatus === "active") {
+                  void startMicTest(nextId);
+                }
+              }}
+              className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-rule bg-surface-subtle pr-9 pl-3 text-xs text-ink outline-none focus:border-ink"
+            >
+              {mics.length === 0 ? (
+                <option value="">System default microphone</option>
+              ) : (
+                mics.map((device, index) => (
+                  <option key={device.deviceId || index} value={device.deviceId}>
+                    {device.label || `Microphone ${index + 1}`}
+                  </option>
+                ))
+              )}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-muted"
+              aria-hidden="true"
+            />
+          </div>
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -256,22 +269,28 @@ export function AudioDeviceCheck({
           >
             Speaker output
           </label>
-          <select
-            id="audio-speaker-select"
-            value={selectedSpeaker}
-            onChange={(e) => setSelectedSpeaker(e.target.value)}
-            className="h-9 w-full rounded-lg border border-rule bg-surface-subtle px-3 text-xs text-ink outline-none focus:border-ink"
-          >
-            {speakers.length === 0 ? (
-              <option value="">System default speaker</option>
-            ) : (
-              speakers.map((device, index) => (
-                <option key={device.deviceId || index} value={device.deviceId}>
-                  {device.label || `Speaker ${index + 1}`}
-                </option>
-              ))
-            )}
-          </select>
+          <div className="relative">
+            <select
+              id="audio-speaker-select"
+              value={selectedSpeaker}
+              onChange={(e) => setSelectedSpeaker(e.target.value)}
+              className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-rule bg-surface-subtle pr-9 pl-3 text-xs text-ink outline-none focus:border-ink"
+            >
+              {speakers.length === 0 ? (
+                <option value="">System default speaker</option>
+              ) : (
+                speakers.map((device, index) => (
+                  <option key={device.deviceId || index} value={device.deviceId}>
+                    {device.label || `Speaker ${index + 1}`}
+                  </option>
+                ))
+              )}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-muted"
+              aria-hidden="true"
+            />
+          </div>
         </div>
       </div>
 

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+import av
+import numpy as np
 import pytest
 from livekit import rtc
 from livekit.agents import llm, stt, tts
@@ -22,6 +25,7 @@ from prepaloud_agent.backend import (
 from prepaloud_agent.config import AgentConfig
 from prepaloud_agent.main import build_llm, build_tts
 from prepaloud_agent.metrics import LatencyTracker
+from prepaloud_agent.recording import transcode_ogg_to_mono_mp3
 from prepaloud_agent.stt import FlushingGeminiSTT, _FlushingRecognizeStream, create_gemini_stt
 from prepaloud_agent.workflow import (
     InterviewWorkflow,
@@ -498,3 +502,67 @@ async def test_request_topic_advance_guards_premature_hops_and_early_wrap_up() -
     advanced, _ = await workflow.request_topic_advance(summary="ready to wrap up")
     assert advanced is True
     assert workflow.current_topic_id == "wrap-up"
+
+
+def test_interview_modes_and_difficulty_tailor_instructions() -> None:
+    base = _sample_session_context(total_sec=900)
+    sd_ctx = SessionContext(
+        session_id=base.session_id,
+        room_name=base.room_name,
+        candidate_name=base.candidate_name,
+        job_title=base.job_title,
+        job_company=base.job_company,
+        target_duration_sec=900,
+        agenda=InterviewAgenda(
+            total_duration_sec=900,
+            topics=base.agenda.topics,
+            mode="system_design",
+            difficulty="bar_raiser",
+        ),
+        parsed_resume=base.parsed_resume,
+        parsed_job=base.parsed_job,
+    )
+    sd_prompt = build_interview_instructions(sd_ctx)
+    assert "system design interview" in sd_prompt.lower()
+    assert "bar-raiser" in sd_prompt.lower()
+
+    beh_ctx = SessionContext(
+        session_id=base.session_id,
+        room_name=base.room_name,
+        candidate_name=base.candidate_name,
+        job_title=base.job_title,
+        job_company=base.job_company,
+        target_duration_sec=300,
+        agenda=InterviewAgenda(
+            total_duration_sec=300,
+            topics=base.agenda.topics,
+            mode="behavioral",
+            difficulty="supportive",
+        ),
+    )
+    beh_prompt = build_interview_instructions(beh_ctx)
+    assert "star" in beh_prompt.lower()
+    assert "encouraging" in beh_prompt.lower()
+    # 5-minute interview scales wrap-up guard to 60s instead of 90s.
+    assert InterviewWorkflow(beh_ctx).wrap_up_guard_remaining_sec == pytest.approx(60.0)
+
+
+def test_transcode_ogg_to_mono_mp3_produces_valid_audio(tmp_path: Path) -> None:
+    ogg_path = tmp_path / "call.ogg"
+    with av.open(str(ogg_path), mode="w", format="ogg") as container:
+        stream = container.add_stream("libopus", rate=24000, layout="stereo")
+        t = np.linspace(0, 1.5, 36000, dtype=np.float32)
+        left = 0.25 * np.sin(2 * np.pi * 440 * t)
+        right = 0.25 * np.sin(2 * np.pi * 660 * t)
+        frame = av.AudioFrame.from_ndarray(np.stack([left, right]), format="fltp", layout="stereo")
+        frame.sample_rate = 24000
+        for pkt in stream.encode(frame):
+            container.mux(pkt)
+        for pkt in stream.encode(None):
+            container.mux(pkt)
+
+    mp3_bytes = transcode_ogg_to_mono_mp3(ogg_path)
+    assert len(mp3_bytes) > 2000
+
+    # Missing or empty files cleanly return empty bytes.
+    assert transcode_ogg_to_mono_mp3(tmp_path / "missing.ogg") == b""

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { Play } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   formatClock,
@@ -17,14 +18,18 @@ interface SessionReportViewProps {
   report: InterviewReportItem;
   transcript: TranscriptTurn[];
   topicTitleMap: Map<string, string>;
+  hasRecording?: boolean;
   onJumpToTurn: (turnId: string) => void;
+  onPlayMoment?: (timestampSec: number, turnId: string | null) => void;
 }
 
 export function SessionReportView({
   report,
   transcript,
   topicTitleMap,
+  hasRecording = false,
   onJumpToTurn,
+  onPlayMoment,
 }: SessionReportViewProps) {
   const signalLabel = formatHireSignal(report.hireSignal);
 
@@ -224,11 +229,28 @@ export function SessionReportView({
                   key={`${moment.turnId ?? "m"}-${idx}`}
                   className="space-y-4 py-6"
                 >
-                  <div className="flex flex-wrap items-baseline justify-between gap-3">
-                    <div className="flex flex-wrap items-baseline gap-2.5">
-                      <span className="text-xs font-semibold tabular-nums text-ink">
-                        {formatClock(moment.timestampSec)}
-                      </span>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {hasRecording && onPlayMoment ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPlayMoment(moment.timestampSec, moment.turnId)
+                          }
+                          aria-label={`Play moment at ${formatClock(moment.timestampSec)}`}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-signal/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-signal-ink transition-colors hover:bg-signal/18 dark:text-signal-bright"
+                        >
+                          <Play
+                            className="size-2.5 fill-current"
+                            aria-hidden="true"
+                          />
+                          <span>{formatClock(moment.timestampSec)}</span>
+                        </button>
+                      ) : (
+                        <span className="text-xs font-semibold tabular-nums text-ink">
+                          {formatClock(moment.timestampSec)}
+                        </span>
+                      )}
                       {topicLabel ? (
                         <span className="text-xs text-ink-muted">
                           {topicLabel}
@@ -240,7 +262,7 @@ export function SessionReportView({
                       <button
                         type="button"
                         onClick={() => onJumpToTurn(moment.turnId!)}
-                        className="cursor-pointer text-xs font-medium text-signal-ink underline-offset-4 hover:underline dark:text-signal-bright"
+                        className="cursor-pointer text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-ink hover:underline"
                       >
                         Jump to turn
                       </button>
@@ -257,7 +279,7 @@ export function SessionReportView({
                       </p>
                     </div>
 
-                    <div className="rounded-lg border border-signal/30 bg-surface p-4">
+                    <div className="border-l-2 border-signal pl-4">
                       <p className="text-xs font-semibold text-signal-ink dark:text-signal-bright">
                         Stronger phrasing
                       </p>

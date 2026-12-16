@@ -50,28 +50,66 @@ async function getBucket() {
   return bucket;
 }
 
-export async function uploadResumeObject(params: {
+export async function uploadStorageObject(params: {
   key: string;
   buffer: Buffer;
   contentType: string;
+  cacheControl?: string;
 }): Promise<void> {
   const bucket = await getBucket();
   await bucket.file(params.key).save(params.buffer, {
     resumable: false,
     contentType: params.contentType,
     metadata: {
-      cacheControl: "private, max-age=3600",
+      cacheControl: params.cacheControl ?? "private, max-age=3600",
     },
   });
 }
 
-export async function downloadResumeObject(key: string): Promise<Buffer> {
+export async function downloadStorageObject(key: string): Promise<Buffer> {
   const bucket = await getBucket();
   const [buffer] = await bucket.file(key).download();
   return buffer;
 }
 
-export async function deleteResumeObject(key: string): Promise<void> {
+export async function getStorageObjectMetadata(key: string): Promise<{
+  size: number;
+  contentType: string | null;
+} | null> {
+  const bucket = await getBucket();
+  const file = bucket.file(key);
+  try {
+    const [metadata] = await file.getMetadata();
+    const size = Number(metadata.size ?? 0);
+    return {
+      size: Number.isFinite(size) ? size : 0,
+      contentType:
+        typeof metadata.contentType === "string" ? metadata.contentType : null,
+    };
+  } catch (err) {
+    const code = (err as { code?: number }).code;
+    if (code === 404) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function downloadStorageObjectRange(
+  key: string,
+  start: number,
+  end: number,
+): Promise<Buffer> {
+  const bucket = await getBucket();
+  const [buffer] = await bucket.file(key).download({ start, end });
+  return buffer;
+}
+
+export async function deleteStorageObject(key: string): Promise<void> {
   const bucket = await getBucket();
   await bucket.file(key).delete({ ignoreNotFound: true });
 }
+
+export const uploadResumeObject = uploadStorageObject;
+export const downloadResumeObject = downloadStorageObject;
+export const deleteResumeObject = deleteStorageObject;

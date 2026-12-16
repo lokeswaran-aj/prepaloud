@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const { resumeId, jobId, targetDurationSec } = parsed.data;
+  const { resumeId, jobId, targetDurationSec, mode, difficulty } = parsed.data;
   const userId = authSession.user.id;
 
   // Fail fast if LiveKit credentials are missing in production
@@ -116,6 +116,8 @@ export async function POST(request: Request) {
     jobTitle,
     jobCompany,
     targetDurationSec,
+    mode,
+    difficulty,
   });
 
   const [created] = await db
@@ -159,6 +161,8 @@ export async function POST(request: Request) {
       roomName,
       topicCount: agenda.topics.length,
       targetDurationSec,
+      mode,
+      difficulty,
     });
 
     revalidateDashboardRoutes();

@@ -1,9 +1,21 @@
 import type { ParsedJob } from "@/lib/job-schema";
 import type { ParsedResume } from "@/lib/resume-schema";
-import type { AgendaTopic, InterviewAgenda } from "@/lib/session-schema";
+import {
+  DEFAULT_INTERVIEW_DIFFICULTY,
+  DEFAULT_INTERVIEW_MODE,
+  type AgendaTopic,
+  type InterviewAgenda,
+  type InterviewDifficulty,
+  type InterviewMode,
+} from "@/lib/session-schema";
 
-const MAX_CORE_TOPICS = 3;
 const MAX_VOCABULARY_TERMS = 100;
+
+function coreTopicCountForDuration(targetDurationSec: number): number {
+  if (targetDurationSec <= 360) return 2;
+  if (targetDurationSec <= 660) return 3;
+  return 4;
+}
 
 function slugifyTopicId(title: string, index: number): string {
   const slug = title
@@ -14,7 +26,10 @@ function slugifyTopicId(title: string, index: number): string {
   return slug ? `topic-${index + 1}-${slug}` : `topic-${index + 1}`;
 }
 
-function cleanUnique(values: Array<string | null | undefined>, limit: number): string[] {
+function cleanUnique(
+  values: Array<string | null | undefined>,
+  limit: number,
+): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
 
@@ -32,31 +47,69 @@ function cleanUnique(values: Array<string | null | undefined>, limit: number): s
 }
 
 function selectCoreTopicTitles(params: {
+  mode: InterviewMode;
   parsedJob: ParsedJob | null;
   parsedResume: ParsedResume | null;
   jobTitle: string;
+  jobCompany: string | null;
+  count: number;
 }): string[] {
-  const { parsedJob, parsedResume, jobTitle } = params;
+  const { mode, parsedJob, parsedResume, jobTitle, jobCompany, count } = params;
+  const skills = cleanUnique(parsedJob?.mustHaveSkills ?? [], 6);
+  const companySuffix = jobCompany ? ` for ${jobCompany}` : "";
 
-  const fromScreening = cleanUnique(parsedJob?.screeningTopics ?? [], MAX_CORE_TOPICS);
-  if (fromScreening.length >= 2) {
+  if (mode === "system_design") {
+    return [
+      `Requirements, scope & API contract${companySuffix}`,
+      "High-level architecture & data modeling",
+      "Scaling bottlenecks, caching & latency",
+      "Failure modes, reliability & observability",
+    ].slice(0, count);
+  }
+
+  if (mode === "behavioral") {
+    return [
+      "End-to-end ownership under ambiguity",
+      "Technical disagreement & cross-team alignment",
+      "High-stakes incident or setback recovery",
+      "Mentoring, influence & measurable impact",
+    ].slice(0, count);
+  }
+
+  if (mode === "technical") {
+    const stackPair =
+      skills.length >= 2
+        ? `${skills[0]} & ${skills[1]}`
+        : skills[0] || jobTitle;
+    const secondarySkill = skills[2] || "APIs & data storage";
+    return [
+      `Core implementation depth (${stackPair})`,
+      "Performance bottlenecks & debugging in production",
+      `System internals, ${secondarySkill} & trade-offs`,
+      "Testing strategy, edge cases & reliability",
+    ].slice(0, count);
+  }
+
+  // Default: "screening"
+  const fromScreening = cleanUnique(parsedJob?.screeningTopics ?? [], count);
+  if (fromScreening.length >= count) {
     return fromScreening;
   }
 
   const candidates: string[] = [...fromScreening];
-  const skills = cleanUnique(parsedJob?.mustHaveSkills ?? [], 6);
-  if (skills.length > 0 && candidates.length < MAX_CORE_TOPICS) {
+  if (skills.length > 0 && candidates.length < count) {
     candidates.push(`Core technical depth (${skills.slice(0, 3).join(", ")})`);
   }
 
   const projects = cleanUnique(
     [
+      ...(parsedResume?.experience.map((e) => `${e.role} at ${e.company}`) ??
+        []),
       ...(parsedResume?.projects.map((p) => p.name) ?? []),
-      ...(parsedResume?.experience.map((e) => `${e.role} at ${e.company}`) ?? []),
     ],
     2,
   );
-  if (projects.length > 0 && candidates.length < MAX_CORE_TOPICS) {
+  if (projects.length > 0 && candidates.length < count) {
     candidates.push(`Recent project ownership (${projects[0]})`);
   }
 
@@ -64,18 +117,19 @@ function selectCoreTopicTitles(params: {
     `${jobTitle} architecture & trade-offs`,
     "Debugging, testing & production reliability",
     "Collaboration & engineering impact",
+    "Scalability & execution velocity",
   ];
   for (const fallback of fallbacks) {
-    if (candidates.length >= MAX_CORE_TOPICS) break;
+    if (candidates.length >= count) break;
     candidates.push(fallback);
   }
 
-  return candidates.slice(0, MAX_CORE_TOPICS);
+  return candidates.slice(0, count);
 }
 
 /**
  * Deterministically builds a balanced time-boxed interview agenda summing exactly
- * to `targetDurationSec` (default 600s = 10 minutes) with zero LLM wait time.
+ * to `targetDurationSec` (300s / 600s / 900s) tailored to `mode` & `difficulty`.
  */
 export function buildInterviewAgenda(params: {
   parsedResume: ParsedResume | null;
@@ -83,21 +137,41 @@ export function buildInterviewAgenda(params: {
   jobTitle: string;
   jobCompany: string | null;
   targetDurationSec: number;
+  mode?: InterviewMode;
+  difficulty?: InterviewDifficulty;
 }): InterviewAgenda {
-  const { parsedResume, parsedJob, jobTitle, jobCompany, targetDurationSec } =
-    params;
+  const {
+    parsedResume,
+    parsedJob,
+    jobTitle,
+    jobCompany,
+    targetDurationSec,
+    mode = DEFAULT_INTERVIEW_MODE,
+    difficulty = DEFAULT_INTERVIEW_DIFFICULTY,
+  } = params;
 
-  const introDurationSec = Math.max(30, Math.round(targetDurationSec * 0.1));
-  const wrapUpDurationSec = Math.max(45, Math.round(targetDurationSec * 0.15));
+  const introRatio = mode === "system_design" ? 0.08 : 0.1;
+  const introDurationSec = Math.max(
+    30,
+    Math.min(75, Math.round(targetDurationSec * introRatio)),
+  );
+  const wrapUpDurationSec = Math.max(
+    45,
+    Math.min(90, Math.round(targetDurationSec * 0.13)),
+  );
   const coreBudgetSec = Math.max(
     60,
     targetDurationSec - introDurationSec - wrapUpDurationSec,
   );
 
+  const coreCount = coreTopicCountForDuration(targetDurationSec);
   const coreTitles = selectCoreTopicTitles({
+    mode,
     parsedJob,
     parsedResume,
     jobTitle,
+    jobCompany,
+    count: coreCount,
   });
   const baseTopicSec = Math.floor(coreBudgetSec / coreTitles.length);
   const remainderSec = coreBudgetSec - baseTopicSec * coreTitles.length;
@@ -125,19 +199,45 @@ export function buildInterviewAgenda(params: {
   const latestCompany = latestRole?.company?.trim() || null;
 
   const roleLabel = jobCompany ? `${jobTitle} at ${jobCompany}` : jobTitle;
-  const openingQuestion = latestCompany
-    ? `Could you give me a quick overview of what you're building at ${latestCompany} and what draws you to this ${jobTitle} role?`
-    : `Could you give me a quick overview of your background and what draws you to this ${jobTitle} role?`;
+
+  const openingQuestion = (() => {
+    if (mode === "system_design") {
+      const domainHint = parsedJob?.summary
+        ? `a core production system powering ${jobCompany || `this ${jobTitle} team`}`
+        : `a scalable production platform for this ${jobTitle} role`;
+      return `Today we'll do a system design session focused on ${domainHint} — to start, what clarifying questions or key requirements would you pin down first?`;
+    }
+    if (mode === "behavioral") {
+      return latestCompany
+        ? `To kick off our behavioral round, could you share a quick snapshot of your current scope at ${latestCompany} and one project where you had the biggest ownership?`
+        : `To kick off our behavioral round, could you give me a quick snapshot of your most recent role and a high-impact project you owned end to end?`;
+    }
+    if (mode === "technical") {
+      return latestCompany
+        ? `Let's jump straight into the technical deep-dive — what is the most technically challenging system you've been building at ${latestCompany} recently?`
+        : `Let's jump straight into the technical deep-dive — what is the most technically complex system you've built recently?`;
+    }
+    return latestCompany
+      ? `Could you give me a quick overview of what you're building at ${latestCompany} and what draws you to this ${jobTitle} role?`
+      : `Could you give me a quick overview of your background and what draws you to this ${jobTitle} role?`;
+  })();
+
+  const introTitle =
+    mode === "system_design"
+      ? "Problem framing"
+      : mode === "technical"
+        ? "Context & system pick"
+        : "Intro & background";
 
   const introTopic: AgendaTopic = {
     id: "intro",
-    title: "Intro & background",
+    title: introTitle,
     kind: "intro",
     durationSec: introDurationSec,
     focusAreas: cleanUnique(
       [
         resumeHighlights[0] ? `Latest experience: ${resumeHighlights[0]}` : null,
-        `Confirm fit and motivation for ${roleLabel}`,
+        `Set up ${mode.replace("_", " ")} round for ${roleLabel}`,
       ],
       2,
     ),
@@ -158,19 +258,38 @@ export function buildInterviewAgenda(params: {
         ? resumeHighlights[idx % resumeHighlights.length]
         : null;
 
+    const modeSpecificHint =
+      mode === "behavioral"
+        ? "Probe STAR specifics: personal action ('I' vs 'we'), conflict/trade-off, and measurable outcome"
+        : mode === "system_design"
+          ? "Probe concrete numbers, data schema/API choices, single points of failure, and trade-offs"
+          : mode === "technical"
+            ? "Probe implementation internals, edge cases, debugging steps, and latency/throughput metrics"
+            : null;
+
     // Put the concrete resume anchor FIRST so it is never truncated by the 3-item cap.
     const focusAreas = cleanUnique(
       [
-        resumeAnchor ? `Anchor to resume: ${resumeAnchor}` : null,
+        mode === "system_design"
+          ? modeSpecificHint
+          : resumeAnchor
+            ? `Anchor to resume: ${resumeAnchor}`
+            : null,
+        mode !== "system_design" ? modeSpecificHint : null,
         ...topicSkills.slice(0, 2).map((s) => `Practical depth with ${s}`),
         resp ? `Role expectation: ${resp}` : null,
       ],
       3,
     );
 
-    const guidingQuestion = resumeAnchor
-      ? `Ask specifically about their work on ${resumeAnchor} as it relates to ${title}, probing architecture trade-offs and measurable impact.`
-      : `Dig into a concrete example from their resume related to ${title}, probing trade-offs and measurable impact.`;
+    const guidingQuestion =
+      mode === "system_design"
+        ? `Guide the candidate through ${title} for ${roleLabel}, pushing for concrete trade-offs and failure handling.`
+        : mode === "behavioral"
+          ? `Ask for a specific STAR story from ${resumeAnchor ?? "their recent experience"} demonstrating ${title}.`
+          : resumeAnchor
+            ? `Ask specifically about their work on ${resumeAnchor} as it relates to ${title}, probing architecture trade-offs and measurable impact.`
+            : `Dig into a concrete example from their resume related to ${title}, probing trade-offs and measurable impact.`;
 
     return {
       id: slugifyTopicId(title, idx),
@@ -198,6 +317,8 @@ export function buildInterviewAgenda(params: {
 
   return {
     totalDurationSec: targetDurationSec,
+    mode,
+    difficulty,
     topics: [introTopic, ...coreTopics, wrapUpTopic],
   };
 }
