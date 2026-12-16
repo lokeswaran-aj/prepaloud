@@ -194,9 +194,9 @@ variable "agent_min_instance_count" {
 }
 
 variable "agent_max_instance_count" {
-  description = "Maximum Cloud Run voice agent instances."
+  description = "Maximum Cloud Run voice agent instances. Pin to agent_min_instance_count (1) so Cloud Run never scales down a transient instance mid-interview."
   type        = number
-  default     = 5
+  default     = 1
 }
 
 variable "agent_cpu" {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   interviewReports,
@@ -88,6 +88,50 @@ export function serializeSessionDetail(
   };
 }
 
+const STALE_SESSION_GRACE_SEC = 300; // 5 minutes past target duration
+
+function isSessionStale(row: InterviewSessionRow, nowMs: number): boolean {
+  if (row.status !== "created" && row.status !== "in_progress") {
+    return false;
+  }
+  const anchor = row.startedAt ?? row.createdAt;
+  const maxAgeMs = (row.targetDurationSec + STALE_SESSION_GRACE_SEC) * 1000;
+  return nowMs - anchor.getTime() > maxAgeMs;
+}
+
+async function reconcileStaleSessionRow(
+  row: InterviewSessionRow,
+  nowMs: number,
+): Promise<InterviewSessionRow> {
+  if (!isSessionStale(row, nowMs)) {
+    return row;
+  }
+
+  const anchor = row.startedAt ?? row.createdAt;
+  const endedAt = new Date(
+    Math.min(nowMs, anchor.getTime() + row.targetDurationSec * 1000),
+  );
+  const nextStatus = row.transcriptTurnCount > 0 ? "completed" : "failed";
+
+  const [updated] = await getDb()
+    .update(interviewSessions)
+    .set({
+      status: nextStatus,
+      endedReason: "session_interrupted",
+      actualDurationSec: row.actualDurationSec ?? row.targetDurationSec,
+      endedAt,
+    })
+    .where(
+      and(
+        eq(interviewSessions.id, row.id),
+        inArray(interviewSessions.status, ["created", "in_progress"]),
+      ),
+    )
+    .returning();
+
+  return updated ?? row;
+}
+
 export async function listUserSessions(
   userId: string,
 ): Promise<SessionListItem[]> {
@@ -105,7 +149,16 @@ export async function listUserSessions(
     .where(eq(interviewSessions.userId, userId))
     .orderBy(desc(interviewSessions.createdAt));
 
-  return rows.map((entry) =>
+  const nowMs = Date.now();
+  const reconciled = await Promise.all(
+    rows.map(async (entry) => ({
+      session: await reconcileStaleSessionRow(entry.session, nowMs),
+      overallScore: entry.overallScore,
+      hireSignal: entry.hireSignal,
+    })),
+  );
+
+  return reconciled.map((entry) =>
     serializeSessionListItem(entry.session, {
       overallScore: entry.overallScore,
       hireSignal: entry.hireSignal,
@@ -118,7 +171,7 @@ export async function getUserSession(
   sessionId: string,
 ): Promise<SessionDetailItem | null> {
   const db = getDb();
-  const [row] = await db
+  const [rawRow] = await db
     .select()
     .from(interviewSessions)
     .where(
@@ -129,9 +182,11 @@ export async function getUserSession(
     )
     .limit(1);
 
-  if (!row) {
+  if (!rawRow) {
     return null;
   }
+
+  const row = await reconcileStaleSessionRow(rawRow, Date.now());
 
   const [turns, reportRows] = await Promise.all([
     db

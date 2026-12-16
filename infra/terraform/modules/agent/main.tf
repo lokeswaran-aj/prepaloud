@@ -89,9 +89,9 @@ variable "min_instance_count" {
 }
 
 variable "max_instance_count" {
-  description = "Maximum Cloud Run voice agent instances."
+  description = "Maximum Cloud Run voice agent instances. Keep equal to min_instance_count (1) because Cloud Run Services autoscale on inbound HTTP traffic and will SIGKILL transient extra outbound-WebSocket worker instances mid-call."
   type        = number
-  default     = 5
+  default     = 1
 }
 
 variable "cpu" {

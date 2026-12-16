@@ -101,7 +101,7 @@ interface ActiveRoomStageProps {
   session: SessionDetailItem;
   initialMicId?: string;
   initialSpeakerId?: string;
-  onFinishCall: (reason: string) => void;
+  onFinishCall: (reason: string, agentWasPresent?: boolean) => void;
 }
 
 function ActiveRoomStage({
@@ -176,7 +176,7 @@ function ActiveRoomStage({
     ) {
       endingRef.current = true;
       void room.disconnect();
-      onFinishCall("Interview complete");
+      onFinishCall("Interview complete", true);
     }
   }, [agent, connectionState, onFinishCall, room]);
 
@@ -278,12 +278,13 @@ function ActiveRoomStage({
   async function handleEndInterview() {
     if (endingRef.current) return;
     endingRef.current = true;
+    const hadAgent = Boolean(agent) || sawAgentRef.current;
     try {
       await room.disconnect();
     } catch {
       // Ignore disconnect errors when closing locally.
     }
-    onFinishCall("Ending interview");
+    onFinishCall("Ending interview", hadAgent);
   }
 
   const aiSpeaking = agentState === "speaking";
@@ -754,14 +755,18 @@ export function LiveInterviewRoom({ session }: LiveInterviewRoomProps) {
   }, [router, session.id]);
 
   const finishAndPersist = useCallback(
-    (reason: string) => {
+    (reason: string, agentWasPresent = true) => {
       if (savingStartedRef.current) return;
       savingStartedRef.current = true;
       setState({ phase: "saving", reason });
 
       void (async () => {
-        // Give the agent's shutdown callback up to ~15s to finalize audio, upload & persist transcript.
-        for (let attempt = 0; attempt < 15; attempt++) {
+        // Give the agent's shutdown callback up to ~15s to finalize audio, upload & persist
+        // transcript. If no agent was in the room (orphaned rejoin), fail over quickly.
+        const maxAttempts = agentWasPresent ? 15 : 3;
+        let finalized = false;
+
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
           try {
             const res = await fetch(`/api/sessions/${session.id}`, {
               cache: "no-store",
@@ -775,6 +780,7 @@ export function LiveInterviewRoom({ session }: LiveInterviewRoomProps) {
                 (payload.session.status === "completed" ||
                   payload.session.status === "failed")
               ) {
+                finalized = true;
                 break;
               }
             }
@@ -782,6 +788,17 @@ export function LiveInterviewRoom({ session }: LiveInterviewRoomProps) {
             // Keep polling briefly on transient hiccups.
           }
           await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        }
+
+        if (!finalized) {
+          try {
+            await fetch(`/api/sessions/${session.id}/end`, {
+              method: "POST",
+              cache: "no-store",
+            });
+          } catch {
+            // Best-effort fallback; stale-session reconciliation will also clean up.
+          }
         }
 
         void revalidateSessions();

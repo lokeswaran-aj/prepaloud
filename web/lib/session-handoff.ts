@@ -150,6 +150,8 @@ export function formatEndedReason(reason: string | null): string | null {
   if (normalized === "time_limit") return "Completed full time";
   if (normalized === "user_away") return "Ended after inactivity";
   if (normalized.startsWith("candidate_requested")) return "Ended early";
+  if (normalized === "candidate_disconnected") return "Ended early";
+  if (normalized === "session_interrupted") return "Disconnected unexpectedly";
   if (normalized === "dispatch_failed") return "Connection error";
   return reason.replaceAll("_", " ");
 }
